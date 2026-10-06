@@ -9,12 +9,12 @@ import java.util.UUID;
 
 /** API view of a key. Never exposes the hash, the secret or the internal numeric ids. */
 public record ApiKeyResponse(UUID publicId, UUID tenantPublicId, String name, String keyPrefix,
-		List<ApiKeyScope> scopes, boolean active, Instant expiresAt, Instant lastUsedAt, Instant createdAt,
-		Instant updatedAt, Long version) {
+		List<ApiKeyScope> scopes, List<String> allowedIps, boolean active, Instant expiresAt, Instant lastUsedAt,
+		Instant createdAt, Instant updatedAt, Long version) {
 
 	public static ApiKeyResponse from(UUID tenantPublicId, ApiKey key) {
 		return new ApiKeyResponse(key.getPublicId(), tenantPublicId, key.getName(), key.getKeyPrefix(),
-				sorted(key), key.isActive(), key.getExpiresAt(), key.getLastUsedAt(), key.getCreatedAt(),
+				sorted(key), List.copyOf(key.getAllowedIps()), key.isActive(), key.getExpiresAt(), key.getLastUsedAt(), key.getCreatedAt(),
 				key.getUpdatedAt(), key.getVersion());
 	}
 

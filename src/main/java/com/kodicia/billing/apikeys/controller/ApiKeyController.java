@@ -53,7 +53,8 @@ public class ApiKeyController {
 	@PostMapping
 	public ResponseEntity<CreatedApiKeyResponse> create(@PathVariable UUID tenantPublicId,
 			@Valid @RequestBody CreateApiKeyRequest request) {
-		var created = createApiKey.execute(tenantPublicId, request.name(), request.scopes(), request.expiresAt());
+		var created = createApiKey.execute(tenantPublicId, request.name(), request.scopes(), request.expiresAt(),
+				request.allowedIps());
 		CreatedApiKeyResponse body = CreatedApiKeyResponse.from(tenantPublicId, created);
 		return ResponseEntity
 				.created(URI.create("/api/v1/tenants/" + tenantPublicId + "/api-keys/" + body.publicId())).body(body);
@@ -82,7 +83,7 @@ public class ApiKeyController {
 	public ApiKeyResponse update(@PathVariable UUID tenantPublicId, @PathVariable UUID publicId,
 			@Valid @RequestBody UpdateApiKeyRequest request) {
 		ApiKey key = updateApiKey.execute(tenantPublicId, publicId, request.name(), request.scopes(),
-				request.expiresAt());
+				request.expiresAt(), request.allowedIps());
 		return ApiKeyResponse.from(tenantPublicId, key);
 	}
 

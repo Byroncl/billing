@@ -40,8 +40,13 @@ public class ApiKeyAuthenticator {
 		if (tenant.isEmpty()) {
 			return Optional.empty();
 		}
-		keys.touchLastUsed(key.getId(), now);
-		return Optional.of(
-				new MerchantPrincipal(key.getTenantId(), tenant.get().getPublicId(), key.getId(), key.getScopes()));
+		return Optional.of(new MerchantPrincipal(key.getTenantId(), tenant.get().getPublicId(), key.getId(),
+				key.getScopes(), key.getAllowedIps()));
+	}
+
+	/** Records a successful use; called by the filter only once every check (incl. the IP allowlist) has passed. */
+	@Transactional
+	public void recordUse(Long apiKeyId) {
+		keys.touchLastUsed(apiKeyId, clock.instant());
 	}
 }

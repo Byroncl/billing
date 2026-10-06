@@ -20,10 +20,20 @@ class AuthFilterConfig {
 		return bean;
 	}
 
+	/** Before the token filter: a preflight carries no token. */
 	@Bean
-	FilterRegistrationBean<CheckoutTokenFilter> checkoutTokenFilter(ObjectProvider<CheckoutSessionLookup> lookup) {
+	FilterRegistrationBean<CheckoutCorsPreflightFilter> checkoutCorsPreflightFilter() {
+		FilterRegistrationBean<CheckoutCorsPreflightFilter> bean = new FilterRegistrationBean<>(
+				new CheckoutCorsPreflightFilter());
+		bean.setOrder(9);
+		return bean;
+	}
+
+	@Bean
+	FilterRegistrationBean<CheckoutTokenFilter> checkoutTokenFilter(ObjectProvider<CheckoutSessionLookup> lookup,
+			ObjectProvider<CheckoutOriginPolicy> originPolicy) {
 		FilterRegistrationBean<CheckoutTokenFilter> bean = new FilterRegistrationBean<>(
-				new CheckoutTokenFilter(lookup));
+				new CheckoutTokenFilter(lookup, originPolicy));
 		bean.setOrder(11);
 		return bean;
 	}

@@ -4,11 +4,16 @@ import com.kodicia.billing.apikeys.domain.ApiKeyScope;
 import java.util.Set;
 import java.util.UUID;
 
-/** Authenticated merchant identity derived from a valid API key. Never carries the secret or its hash. */
-public record MerchantPrincipal(Long tenantId, UUID tenantPublicId, Long apiKeyId, Set<ApiKeyScope> scopes) {
+/**
+ * Authenticated merchant identity derived from a valid API key. Never carries the secret or its hash.
+ * {@code allowedIps} are the key normalized CIDR entries; empty means no IP restriction.
+ */
+public record MerchantPrincipal(Long tenantId, UUID tenantPublicId, Long apiKeyId, Set<ApiKeyScope> scopes,
+		Set<String> allowedIps) {
 
 	public MerchantPrincipal {
 		scopes = Set.copyOf(scopes);
+		allowedIps = Set.copyOf(allowedIps);
 	}
 
 	public boolean hasScope(ApiKeyScope scope) {

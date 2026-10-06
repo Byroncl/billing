@@ -1,5 +1,6 @@
 package com.kodicia.billing.auth;
 
+import com.kodicia.billing.apikeys.domain.AllowedIps;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -16,6 +17,8 @@ public class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
 	static final String PREFIX = "/api/v1/merchant";
 	static final int MAX_KEY_LENGTH = 256;
 	static final String DETAIL = "Missing or invalid API key.";
+	/** Fixed on purpose: never echoes the allowed list or the caller's address. */
+	static final String FORBIDDEN_DETAIL = "Request not allowed from this address.";
 
 	private final ApiKeyAuthenticator authenticator;
 
@@ -41,7 +44,15 @@ public class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
 			ProblemResponses.write(request, response, HttpStatus.UNAUTHORIZED, DETAIL);
 			return;
 		}
-		request.setAttribute(MerchantContext.ATTRIBUTE, principal.get());
+		MerchantPrincipal merchant = principal.get();
+		// Client address is the container's remote address ONLY: X-Forwarded-For is spoofable and never parsed here.
+		// Behind a proxy, set server.forward-headers-strategy so the container resolves the real client address.
+		if (!merchant.allowedIps().isEmpty() && !AllowedIps.matches(merchant.allowedIps(), request.getRemoteAddr())) {
+			ProblemResponses.write(request, response, HttpStatus.FORBIDDEN, FORBIDDEN_DETAIL);
+			return;
+		}
+		authenticator.recordUse(merchant.apiKeyId());
+		request.setAttribute(MerchantContext.ATTRIBUTE, merchant);
 		chain.doFilter(request, response);
 	}
 }

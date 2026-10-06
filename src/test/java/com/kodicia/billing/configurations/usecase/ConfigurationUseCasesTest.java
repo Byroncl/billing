@@ -59,7 +59,7 @@ class ConfigurationUseCasesTest {
 		when(settingsService.save(any(TenantSettings.class))).thenAnswer(inv -> inv.getArgument(0));
 
 		TenantSettings saved = new PutTenantSettings(settingsService).execute(TENANT, "https://hooks.test/x",
-				"ops@test.com");
+				"ops@test.com", null);
 
 		assertThat(saved.getTenantId()).isEqualTo(7L);
 		assertThat(saved.getWebhookUrl()).isEqualTo("https://hooks.test/x");
@@ -74,7 +74,7 @@ class ConfigurationUseCasesTest {
 		when(settingsService.find(TENANT)).thenReturn(Optional.of(existing));
 		when(settingsService.save(any(TenantSettings.class))).thenAnswer(inv -> inv.getArgument(0));
 
-		TenantSettings saved = new PutTenantSettings(settingsService).execute(TENANT, null, "new@test.com");
+		TenantSettings saved = new PutTenantSettings(settingsService).execute(TENANT, null, "new@test.com", null);
 
 		assertThat(saved).isSameAs(existing);
 		assertThat(saved.getWebhookUrl()).isNull();
@@ -85,9 +85,49 @@ class ConfigurationUseCasesTest {
 	void putSettingsUnknownTenantSavesNothing() {
 		when(settingsService.find(TENANT)).thenThrow(new TenantNotFoundException(TENANT));
 
-		assertThatThrownBy(() -> new PutTenantSettings(settingsService).execute(TENANT, null, null))
+		assertThatThrownBy(() -> new PutTenantSettings(settingsService).execute(TENANT, null, null, null))
 				.isInstanceOf(TenantNotFoundException.class);
 		verify(settingsService, never()).save(any());
+	}
+
+	@Test
+	void putSettingsNormalizesAndStoresAllowedOrigins() {
+		when(settingsService.resolveTenantId(TENANT)).thenReturn(7L);
+		when(settingsService.find(TENANT)).thenReturn(Optional.empty());
+		when(settingsService.save(any(TenantSettings.class))).thenAnswer(inv -> inv.getArgument(0));
+
+		TenantSettings saved = new PutTenantSettings(settingsService).execute(TENANT, null, null,
+				java.util.List.of("HTTPS://Shop.Example.com", "https://shop.example.com:443", "http://localhost:3000"));
+
+		assertThat(saved.getAllowedOrigins()).containsExactly("http://localhost:3000", "https://shop.example.com");
+	}
+
+	@Test
+	void putSettingsNullOrEmptyAllowedOriginsClearsThem() {
+		TenantSettings existing = TenantSettings.create(7L);
+		existing.replace(null, null, java.util.List.of("https://shop.example.com"));
+		when(settingsService.find(TENANT)).thenReturn(Optional.of(existing));
+		when(settingsService.save(any(TenantSettings.class))).thenAnswer(inv -> inv.getArgument(0));
+
+		new PutTenantSettings(settingsService).execute(TENANT, null, null, java.util.List.of());
+		assertThat(existing.getAllowedOrigins()).isEmpty();
+
+		existing.replace(null, null, java.util.List.of("https://shop.example.com"));
+		new PutTenantSettings(settingsService).execute(TENANT, null, null, null);
+		assertThat(existing.getAllowedOrigins()).isEmpty();
+	}
+
+	@Test
+	void putSettingsInvalidOriginSavesNothingAndKeepsStoredOnes() {
+		TenantSettings existing = TenantSettings.create(7L);
+		existing.replace(null, null, java.util.List.of("https://shop.example.com"));
+		when(settingsService.find(TENANT)).thenReturn(Optional.of(existing));
+
+		assertThatThrownBy(() -> new PutTenantSettings(settingsService).execute(TENANT, null, null,
+				java.util.List.of("https://ok.example.com", "https://bad.example.com/path")))
+				.isInstanceOf(com.kodicia.billing.configurations.domain.InvalidAllowedOriginException.class);
+		verify(settingsService, never()).save(any());
+		assertThat(existing.getAllowedOrigins()).containsExactly("https://shop.example.com");
 	}
 
 	// ---- limits ----

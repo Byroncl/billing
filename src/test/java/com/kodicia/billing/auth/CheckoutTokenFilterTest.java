@@ -53,6 +53,7 @@ class CheckoutTokenFilterTest {
 	static class Probe {
 
 		@Bean
+		@org.springframework.context.annotation.Primary
 		FakeLookup fakeLookup() {
 			return new FakeLookup();
 		}

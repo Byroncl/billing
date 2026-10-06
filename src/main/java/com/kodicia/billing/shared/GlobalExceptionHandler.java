@@ -59,6 +59,17 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 		return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, ex.getMessage());
 	}
 
+	@ExceptionHandler(com.kodicia.billing.apikeys.domain.InvalidAllowedIpException.class)
+	ProblemDetail handleInvalidAllowedIp(com.kodicia.billing.apikeys.domain.InvalidAllowedIpException ex) {
+		return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, ex.getMessage());
+	}
+
+	@ExceptionHandler(com.kodicia.billing.configurations.domain.InvalidAllowedOriginException.class)
+	ProblemDetail handleInvalidAllowedOrigin(
+			com.kodicia.billing.configurations.domain.InvalidAllowedOriginException ex) {
+		return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, ex.getMessage());
+	}
+
 	@ExceptionHandler(com.kodicia.billing.auth.MissingScopeException.class)
 	ProblemDetail handleMissingScope(com.kodicia.billing.auth.MissingScopeException ex) {
 		return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, ex.getMessage());

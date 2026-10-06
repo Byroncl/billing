@@ -19,6 +19,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.kodicia.billing.apikeys.domain.ApiKey;
 import com.kodicia.billing.apikeys.domain.ApiKeyNotFoundException;
 import com.kodicia.billing.apikeys.domain.ApiKeyScope;
+import com.kodicia.billing.apikeys.domain.InvalidAllowedIpException;
 import com.kodicia.billing.apikeys.domain.CreatedApiKey;
 import com.kodicia.billing.apikeys.dto.ApiKeyFilter;
 import com.kodicia.billing.apikeys.usecase.ActivateApiKey;
@@ -88,7 +89,7 @@ class ApiKeyControllerTest {
 	void createReturns201WithSecretOnceAndNeverLeaksHashOrNumericId() throws Exception {
 		ApiKey k = key();
 		when(createApiKey.execute(eq(TENANT), eq("ci"),
-				eq(Set.of(ApiKeyScope.USERS_READ, ApiKeyScope.TRANSACTIONS_CREATE)), any()))
+				eq(Set.of(ApiKeyScope.USERS_READ, ApiKeyScope.TRANSACTIONS_CREATE)), any(), any()))
 				.thenReturn(new CreatedApiKey(k, "kod_RAWSECRET"));
 
 		mvc.perform(post(BASE, TENANT).contentType(MediaType.APPLICATION_JSON)
@@ -114,7 +115,7 @@ class ApiKeyControllerTest {
 	@Test
 	void createWithoutExpiresAtIsAllowed() throws Exception {
 		ApiKey k = key();
-		when(createApiKey.execute(eq(TENANT), eq("ci"), any(), isNull())).thenReturn(new CreatedApiKey(k, "s"));
+		when(createApiKey.execute(eq(TENANT), eq("ci"), any(), isNull(), any())).thenReturn(new CreatedApiKey(k, "s"));
 
 		mvc.perform(post(BASE, TENANT).contentType(MediaType.APPLICATION_JSON)
 				.content("{\"name\":\"ci\",\"scopes\":[\"users:read\"]}")).andExpect(status().isCreated());
@@ -138,12 +139,12 @@ class ApiKeyControllerTest {
 					.andExpect(status().isBadRequest())
 					.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
 		}
-		verify(createApiKey, never()).execute(any(), any(), any(), any());
+		verify(createApiKey, never()).execute(any(), any(), any(), any(), any());
 	}
 
 	@Test
 	void createForUnknownTenantReturns404() throws Exception {
-		when(createApiKey.execute(eq(TENANT), any(), any(), any())).thenThrow(new TenantNotFoundException(TENANT));
+		when(createApiKey.execute(eq(TENANT), any(), any(), any(), any())).thenThrow(new TenantNotFoundException(TENANT));
 
 		mvc.perform(post(BASE, TENANT).contentType(MediaType.APPLICATION_JSON)
 				.content("{\"name\":\"ci\",\"scopes\":[\"users:read\"]}"))
@@ -242,7 +243,7 @@ class ApiKeyControllerTest {
 	void patchUpdatesAndNeverReturnsSecret() throws Exception {
 		ApiKey k = key();
 		when(updateApiKey.execute(eq(TENANT), eq(k.getPublicId()), eq("new"), eq(Set.of(ApiKeyScope.GATEWAYS_READ)),
-				isNull())).thenReturn(k);
+				isNull(), isNull())).thenReturn(k);
 
 		mvc.perform(patch(BASE + "/{id}", TENANT, k.getPublicId()).contentType(MediaType.APPLICATION_JSON)
 				.content("{\"name\":\"new\",\"scopes\":[\"gateways:read\"]}"))
@@ -260,13 +261,83 @@ class ApiKeyControllerTest {
 			mvc.perform(patch(BASE + "/{id}", TENANT, id).contentType(MediaType.APPLICATION_JSON).content(body))
 					.andExpect(status().isBadRequest());
 		}
-		verify(updateApiKey, never()).execute(any(), any(), any(), any(), any());
+		verify(updateApiKey, never()).execute(any(), any(), any(), any(), any(), any());
+	}
+
+	@Test
+	void createPassesAllowedIpsAndReturnsThemSorted() throws Exception {
+		ApiKey k = ApiKey.create(7L, "ci", Set.of(ApiKeyScope.USERS_READ), null, "kod_abcdefgh", "SECRETHASHVALUE",
+				Set.of("203.0.113.7/32", "10.0.0.0/8"));
+		when(createApiKey.execute(eq(TENANT), eq("ci"), any(), any(), eq(List.of("203.0.113.7", "10.0.0.0/8"))))
+				.thenReturn(new CreatedApiKey(k, "kod_RAWSECRET"));
+
+		mvc.perform(post(BASE, TENANT).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"name\":\"ci\",\"scopes\":[\"users:read\"],\"allowedIps\":[\"203.0.113.7\",\"10.0.0.0/8\"]}"))
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.allowedIps[0]").value("10.0.0.0/8"))
+				.andExpect(jsonPath("$.allowedIps[1]").value("203.0.113.7/32"))
+				.andExpect(jsonPath("$.allowedIps.length()").value(2));
+	}
+
+	@Test
+	void responsesAlwaysCarryAnAllowedIpsArray() throws Exception {
+		ApiKey k = key();
+		when(getApiKey.execute(TENANT, k.getPublicId())).thenReturn(k);
+
+		mvc.perform(get(BASE + "/{id}", TENANT, k.getPublicId())).andExpect(status().isOk())
+				.andExpect(jsonPath("$.allowedIps").isArray()).andExpect(jsonPath("$.allowedIps.length()").value(0));
+	}
+
+	@Test
+	void invalidAllowedIpMapsTo400NamingTheValue() throws Exception {
+		when(createApiKey.execute(eq(TENANT), any(), any(), any(), any()))
+				.thenThrow(new InvalidAllowedIpException("example.com"));
+
+		mvc.perform(post(BASE, TENANT).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"name\":\"ci\",\"scopes\":[\"users:read\"],\"allowedIps\":[\"example.com\"]}"))
+				.andExpect(status().isBadRequest())
+				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+				.andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("example.com")));
+	}
+
+	@Test
+	void patchDistinguishesAbsentNullAndEmptyAllowedIps() throws Exception {
+		ApiKey k = key();
+		when(updateApiKey.execute(any(), any(), any(), any(), any(), any())).thenReturn(k);
+		ArgumentCaptor<List<String>> ips = ArgumentCaptor.forClass(List.class);
+
+		mvc.perform(patch(BASE + "/{id}", TENANT, k.getPublicId()).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"name\":\"x\"}")).andExpect(status().isOk());
+		mvc.perform(patch(BASE + "/{id}", TENANT, k.getPublicId()).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"allowedIps\":null}")).andExpect(status().isOk());
+		mvc.perform(patch(BASE + "/{id}", TENANT, k.getPublicId()).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"allowedIps\":[]}")).andExpect(status().isOk());
+		mvc.perform(patch(BASE + "/{id}", TENANT, k.getPublicId()).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"allowedIps\":[\"10.0.0.1\"]}")).andExpect(status().isOk());
+
+		verify(updateApiKey, org.mockito.Mockito.times(4)).execute(any(), any(), any(), any(), any(), ips.capture());
+		assertThat(ips.getAllValues().get(0)).isNull();
+		assertThat(ips.getAllValues().get(1)).isNull();
+		assertThat(ips.getAllValues().get(2)).isEmpty();
+		assertThat(ips.getAllValues().get(3)).containsExactly("10.0.0.1");
+	}
+
+	@Test
+	void malformedAllowedIpsBodiesAre400() throws Exception {
+		String[] bodies = { "{\"name\":\"ci\",\"scopes\":[\"users:read\"],\"allowedIps\":\"10.0.0.1\"}",
+				"{\"name\":\"ci\",\"scopes\":[\"users:read\"],\"allowedIps\":{\"a\":1}}" };
+		for (String body : bodies) {
+			mvc.perform(post(BASE, TENANT).contentType(MediaType.APPLICATION_JSON).content(body))
+					.andExpect(status().isBadRequest());
+		}
+		mvc.perform(patch(BASE + "/{id}", TENANT, UUID.randomUUID()).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"allowedIps\":\"10.0.0.1\"}")).andExpect(status().isBadRequest());
 	}
 
 	@Test
 	void patchUnknownKeyReturns404() throws Exception {
 		UUID id = UUID.randomUUID();
-		when(updateApiKey.execute(eq(TENANT), eq(id), any(), any(), any())).thenThrow(new ApiKeyNotFoundException(id));
+		when(updateApiKey.execute(eq(TENANT), eq(id), any(), any(), any(), any())).thenThrow(new ApiKeyNotFoundException(id));
 
 		mvc.perform(patch(BASE + "/{id}", TENANT, id).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"x\"}"))
 				.andExpect(status().isNotFound());

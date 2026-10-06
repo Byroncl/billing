@@ -36,6 +36,7 @@ public class TenantSettingsController {
 	public TenantSettingsResponse put(@PathVariable UUID tenantPublicId,
 			@Valid @RequestBody PutTenantSettingsRequest request) {
 		return TenantSettingsResponse.from(tenantPublicId,
-				Optional.of(putSettings.execute(tenantPublicId, request.webhookUrl(), request.notificationEmail())));
+				Optional.of(putSettings.execute(tenantPublicId, request.webhookUrl(), request.notificationEmail(),
+						request.allowedOrigins())));
 	}
 }

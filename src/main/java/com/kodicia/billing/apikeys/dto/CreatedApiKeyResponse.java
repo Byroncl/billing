@@ -8,13 +8,13 @@ import java.util.UUID;
 
 /** Create response: the only place the plain {@code secret} is ever returned. */
 public record CreatedApiKeyResponse(UUID publicId, UUID tenantPublicId, String name, String keyPrefix, String secret,
-		List<ApiKeyScope> scopes, boolean active, Instant expiresAt, Instant lastUsedAt, Instant createdAt,
-		Instant updatedAt, Long version) {
+		List<ApiKeyScope> scopes, List<String> allowedIps, boolean active, Instant expiresAt, Instant lastUsedAt,
+		Instant createdAt, Instant updatedAt, Long version) {
 
 	public static CreatedApiKeyResponse from(UUID tenantPublicId, CreatedApiKey created) {
 		var k = created.apiKey();
 		return new CreatedApiKeyResponse(k.getPublicId(), tenantPublicId, k.getName(), k.getKeyPrefix(),
-				created.secret(), ApiKeyResponse.sorted(k), k.isActive(), k.getExpiresAt(), k.getLastUsedAt(),
+				created.secret(), ApiKeyResponse.sorted(k), List.copyOf(k.getAllowedIps()), k.isActive(), k.getExpiresAt(), k.getLastUsedAt(),
 				k.getCreatedAt(), k.getUpdatedAt(), k.getVersion());
 	}
 

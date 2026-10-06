@@ -17,6 +17,7 @@ import java.time.Instant;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashSet;
+import java.util.TreeSet;
 import java.util.Set;
 import java.util.UUID;
 
@@ -63,6 +64,12 @@ public class ApiKey {
 	@Column(name = "scope", nullable = false, length = 50)
 	private Set<ApiKeyScope> scopes = new HashSet<>();
 
+	/** Normalized CIDR entries (see {@link AllowedIps}); empty means no IP restriction. */
+	@ElementCollection(fetch = FetchType.EAGER)
+	@CollectionTable(name = "api_key_allowed_ips", joinColumns = @JoinColumn(name = "api_key_id"))
+	@Column(name = "cidr", nullable = false, length = 50)
+	private Set<String> allowedIps = new HashSet<>();
+
 	@Column(name = "created_at", nullable = false, updatable = false)
 	private Instant createdAt;
 
@@ -79,7 +86,14 @@ public class ApiKey {
 	/** Creates a new active key; {@code keyHash} must already be hashed. */
 	public static ApiKey create(Long tenantId, String name, Set<ApiKeyScope> scopes, Instant expiresAt,
 			String keyPrefix, String keyHash) {
+		return create(tenantId, name, scopes, expiresAt, keyPrefix, keyHash, Set.of());
+	}
+
+	/** As above, with an already normalized IP allowlist (see {@link AllowedIps#normalize}). */
+	public static ApiKey create(Long tenantId, String name, Set<ApiKeyScope> scopes, Instant expiresAt,
+			String keyPrefix, String keyHash, Set<String> allowedIps) {
 		ApiKey key = new ApiKey();
+		key.allowedIps = new HashSet<>(allowedIps);
 		key.publicId = UUID.randomUUID();
 		key.tenantId = tenantId;
 		key.name = name;
@@ -95,6 +109,18 @@ public class ApiKey {
 
 	/** Partial update: only non-null arguments are applied (scopes are replaced as a whole). */
 	public void update(String newName, Set<ApiKeyScope> newScopes, Instant newExpiresAt) {
+		update(newName, newScopes, newExpiresAt, null);
+	}
+
+	/**
+	 * As above; {@code newAllowedIps} (already normalized) replaces the list when non-null, and an empty set removes
+	 * the restriction.
+	 */
+	public void update(String newName, Set<ApiKeyScope> newScopes, Instant newExpiresAt, Set<String> newAllowedIps) {
+		if (newAllowedIps != null) {
+			this.allowedIps.clear();
+			this.allowedIps.addAll(newAllowedIps);
+		}
 		if (newName != null) {
 			this.name = newName;
 		}
@@ -168,6 +194,11 @@ public class ApiKey {
 
 	public Set<ApiKeyScope> getScopes() {
 		return scopes.isEmpty() ? Collections.emptySet() : Collections.unmodifiableSet(EnumSet.copyOf(scopes));
+	}
+
+	/** Sorted, unmodifiable view of the normalized allowlist. */
+	public Set<String> getAllowedIps() {
+		return Collections.unmodifiableSet(new TreeSet<>(allowedIps));
 	}
 
 	public Instant getCreatedAt() {

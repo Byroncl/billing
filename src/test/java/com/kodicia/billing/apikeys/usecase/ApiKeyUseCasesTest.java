@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 import com.kodicia.billing.apikeys.domain.ApiKey;
 import com.kodicia.billing.apikeys.domain.ApiKeyNotFoundException;
 import com.kodicia.billing.apikeys.domain.ApiKeyScope;
+import com.kodicia.billing.apikeys.domain.InvalidAllowedIpException;
 import com.kodicia.billing.apikeys.domain.CreatedApiKey;
 import com.kodicia.billing.apikeys.dto.ApiKeyFilter;
 import com.kodicia.billing.apikeys.service.ApiKeySecrets;
@@ -51,7 +52,7 @@ class ApiKeyUseCasesTest {
 		Instant expires = Instant.now().plus(1, ChronoUnit.DAYS);
 
 		CreatedApiKey created = new CreateApiKey(apiKeyService, secrets).execute(TENANT, "ci",
-				Set.of(ApiKeyScope.TRANSACTIONS_CREATE), expires);
+				Set.of(ApiKeyScope.TRANSACTIONS_CREATE), expires, null);
 
 		assertThat(created.secret()).isEqualTo("kod_RAWSECRET");
 		ApiKey key = created.apiKey();
@@ -68,11 +69,78 @@ class ApiKeyUseCasesTest {
 	}
 
 	@Test
+	void createNormalizesAndStoresAllowedIps() {
+		when(apiKeyService.resolveTenantId(TENANT)).thenReturn(7L);
+		when(secrets.generate()).thenReturn(new ApiKeySecrets.GeneratedSecret("kod_RAWSECRET", "kod_RAWSECRE", "HASHED"));
+		when(apiKeyService.save(any(ApiKey.class))).thenAnswer(inv -> inv.getArgument(0));
+
+		CreatedApiKey created = new CreateApiKey(apiKeyService, secrets).execute(TENANT, "ci",
+				Set.of(ApiKeyScope.USERS_READ), null, List.of("203.0.113.7", "10.1.2.3/8", "10.0.0.0/8"));
+
+		assertThat(created.apiKey().getAllowedIps()).containsExactly("10.0.0.0/8", "203.0.113.7/32");
+	}
+
+	@Test
+	void createWithoutAllowedIpsMeansNoRestriction() {
+		when(apiKeyService.resolveTenantId(TENANT)).thenReturn(7L);
+		when(secrets.generate()).thenReturn(new ApiKeySecrets.GeneratedSecret("kod_RAWSECRET", "kod_RAWSECRE", "HASHED"));
+		when(apiKeyService.save(any(ApiKey.class))).thenAnswer(inv -> inv.getArgument(0));
+
+		CreatedApiKey created = new CreateApiKey(apiKeyService, secrets).execute(TENANT, "ci",
+				Set.of(ApiKeyScope.USERS_READ), null, null);
+
+		assertThat(created.apiKey().getAllowedIps()).isEmpty();
+	}
+
+	@Test
+	void createWithInvalidAllowedIpFailsBeforeSaving() {
+		when(apiKeyService.resolveTenantId(TENANT)).thenReturn(7L);
+
+		assertThatThrownBy(() -> new CreateApiKey(apiKeyService, secrets).execute(TENANT, "ci",
+				Set.of(ApiKeyScope.USERS_READ), null, List.of("not-an-ip")))
+				.isInstanceOf(InvalidAllowedIpException.class).hasMessageContaining("not-an-ip");
+
+		verify(apiKeyService, never()).save(any());
+	}
+
+	@Test
+	void updateAllowedIpsAbsentOrNullKeepsTheListEmptyClearsIt() {
+		ApiKey key = ApiKey.create(7L, "ci", Set.of(ApiKeyScope.USERS_READ), null, "kod_abcdefgh", "HASH",
+				Set.of("10.0.0.0/8"));
+		when(apiKeyService.findOrThrow(TENANT, key.getPublicId())).thenReturn(key);
+		when(apiKeyService.save(key)).thenReturn(key);
+		UpdateApiKey update = new UpdateApiKey(apiKeyService);
+
+		update.execute(TENANT, key.getPublicId(), "renamed", null, null, null);
+		assertThat(key.getAllowedIps()).containsExactly("10.0.0.0/8");
+
+		update.execute(TENANT, key.getPublicId(), null, null, null, List.of("203.0.113.7", "2001:db8::/32"));
+		assertThat(key.getAllowedIps()).containsExactly("2001:db8::/32", "203.0.113.7/32");
+
+		update.execute(TENANT, key.getPublicId(), null, null, null, List.of());
+		assertThat(key.getAllowedIps()).isEmpty();
+	}
+
+	@Test
+	void updateWithInvalidAllowedIpLeavesTheKeyUnchangedAndUnsaved() {
+		ApiKey key = ApiKey.create(7L, "ci", Set.of(ApiKeyScope.USERS_READ), null, "kod_abcdefgh", "HASH",
+				Set.of("10.0.0.0/8"));
+		when(apiKeyService.findOrThrow(TENANT, key.getPublicId())).thenReturn(key);
+
+		assertThatThrownBy(() -> new UpdateApiKey(apiKeyService).execute(TENANT, key.getPublicId(), "renamed", null,
+				null, List.of("10.0.0.1", "999.1.1.1"))).isInstanceOf(InvalidAllowedIpException.class);
+
+		assertThat(key.getName()).isEqualTo("ci");
+		assertThat(key.getAllowedIps()).containsExactly("10.0.0.0/8");
+		verify(apiKeyService, never()).save(any());
+	}
+
+	@Test
 	void createWithUnknownTenantFailsBeforeGeneratingOrSaving() {
 		when(apiKeyService.resolveTenantId(TENANT)).thenThrow(new TenantNotFoundException(TENANT));
 
 		assertThatThrownBy(() -> new CreateApiKey(apiKeyService, secrets).execute(TENANT, "ci",
-				Set.of(ApiKeyScope.USERS_READ), null)).isInstanceOf(TenantNotFoundException.class);
+				Set.of(ApiKeyScope.USERS_READ), null, null)).isInstanceOf(TenantNotFoundException.class);
 
 		verify(apiKeyService, never()).save(any());
 	}
@@ -112,7 +180,7 @@ class ApiKeyUseCasesTest {
 		Instant expires = Instant.now().plus(2, ChronoUnit.DAYS);
 
 		ApiKey updated = new UpdateApiKey(apiKeyService).execute(TENANT, key.getPublicId(), null,
-				Set.of(ApiKeyScope.GATEWAYS_READ, ApiKeyScope.GATEWAYS_WRITE), expires);
+				Set.of(ApiKeyScope.GATEWAYS_READ, ApiKeyScope.GATEWAYS_WRITE), expires, null);
 
 		assertThat(updated.getName()).isEqualTo("ci");
 		assertThat(updated.getScopes()).containsExactlyInAnyOrder(ApiKeyScope.GATEWAYS_READ, ApiKeyScope.GATEWAYS_WRITE);
@@ -126,7 +194,7 @@ class ApiKeyUseCasesTest {
 		when(apiKeyService.findOrThrow(TENANT, key.getPublicId())).thenReturn(key);
 		when(apiKeyService.save(key)).thenReturn(key);
 
-		ApiKey updated = new UpdateApiKey(apiKeyService).execute(TENANT, key.getPublicId(), "new", null, null);
+		ApiKey updated = new UpdateApiKey(apiKeyService).execute(TENANT, key.getPublicId(), "new", null, null, null);
 
 		assertThat(updated.getName()).isEqualTo("new");
 		assertThat(updated.getScopes()).containsExactly(ApiKeyScope.USERS_READ);

@@ -1,13 +1,22 @@
 package com.kodicia.billing.configurations.domain;
 
+import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
+import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 
 /** Per-tenant settings (one row per tenant, created lazily on first PUT). */
@@ -33,6 +42,12 @@ public class TenantSettings {
 	@Column(name = "notification_email")
 	private String notificationEmail;
 
+	/** Normalized browser origins allowed on the widget API (see {@link AllowedOrigins}); empty means none. */
+	@ElementCollection(fetch = FetchType.EAGER)
+	@CollectionTable(name = "tenant_settings_allowed_origins", joinColumns = @JoinColumn(name = "tenant_settings_id"))
+	@Column(name = "origin", nullable = false, length = 255)
+	private Set<String> allowedOrigins = new HashSet<>();
+
 	@Column(name = "created_at", nullable = false, updatable = false)
 	private Instant createdAt;
 
@@ -55,10 +70,23 @@ public class TenantSettings {
 		return s;
 	}
 
-	/** Full replacement: a null value clears the field. */
+	/** Full replacement that also clears the allowed origins. */
 	public void replace(String webhookUrl, String notificationEmail) {
+		replace(webhookUrl, notificationEmail, null);
+	}
+
+	/**
+	 * Full replacement: a null value clears the field; null or empty origins clear the allowlist. Origins are
+	 * validated and normalized before anything is modified.
+	 *
+	 * @throws InvalidAllowedOriginException if any origin is invalid
+	 */
+	public void replace(String webhookUrl, String notificationEmail, Collection<String> origins) {
+		Set<String> normalized = AllowedOrigins.normalize(origins);
 		this.webhookUrl = webhookUrl;
 		this.notificationEmail = notificationEmail;
+		this.allowedOrigins.clear();
+		this.allowedOrigins.addAll(normalized);
 		this.updatedAt = Instant.now();
 	}
 
@@ -80,6 +108,11 @@ public class TenantSettings {
 
 	public String getNotificationEmail() {
 		return notificationEmail;
+	}
+
+	/** Sorted, unmodifiable view of the normalized origin allowlist. */
+	public Set<String> getAllowedOrigins() {
+		return Collections.unmodifiableSet(new TreeSet<>(allowedOrigins));
 	}
 
 	public Instant getCreatedAt() {

@@ -66,6 +66,65 @@ class ConfigurationsFlowTest {
 	}
 
 	@Test
+	void allowedOriginsRoundTripNormalizeReplaceAndClear() throws Exception {
+		String t = newTenant();
+		String url = "/api/v1/tenants/" + t + "/settings";
+
+		mvc.perform(get(url)).andExpect(jsonPath("$.allowedOrigins").isArray())
+				.andExpect(jsonPath("$.allowedOrigins").isEmpty());
+		mvc.perform(put(url).contentType(MediaType.APPLICATION_JSON).content(
+				"{\"allowedOrigins\":[\"HTTPS://Shop.Example.com\",\"https://shop.example.com:443\",\"http://localhost:3000\"]}"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.allowedOrigins.length()").value(2))
+				.andExpect(jsonPath("$.allowedOrigins[0]").value("http://localhost:3000"))
+				.andExpect(jsonPath("$.allowedOrigins[1]").value("https://shop.example.com"));
+		mvc.perform(get(url)).andExpect(jsonPath("$.allowedOrigins.length()").value(2))
+				.andExpect(jsonPath("$.allowedOrigins[1]").value("https://shop.example.com"));
+
+		// PUT is a full replacement: omitting the field clears it, as does null or [].
+		mvc.perform(put(url).contentType(MediaType.APPLICATION_JSON).content("{\"allowedOrigins\":[\"https://a.example.com\"]}"))
+				.andExpect(jsonPath("$.allowedOrigins.length()").value(1));
+		mvc.perform(put(url).contentType(MediaType.APPLICATION_JSON).content("{\"notificationEmail\":\"b@t.com\"}"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.allowedOrigins").isEmpty());
+		mvc.perform(put(url).contentType(MediaType.APPLICATION_JSON).content("{\"allowedOrigins\":[\"https://a.example.com\"]}"))
+				.andExpect(jsonPath("$.allowedOrigins.length()").value(1));
+		mvc.perform(put(url).contentType(MediaType.APPLICATION_JSON).content("{\"allowedOrigins\":[]}"))
+				.andExpect(jsonPath("$.allowedOrigins").isEmpty());
+		mvc.perform(get(url)).andExpect(jsonPath("$.allowedOrigins").isEmpty());
+	}
+
+	@Test
+	void invalidAllowedOriginsAre400NameTheValueAndKeepStoredOnes() throws Exception {
+		String t = newTenant();
+		String url = "/api/v1/tenants/" + t + "/settings";
+		mvc.perform(put(url).contentType(MediaType.APPLICATION_JSON).content("{\"allowedOrigins\":[\"https://keep.example.com\"]}"))
+				.andExpect(status().isOk());
+
+		for (String bad : new String[] { "https://*.example.com", "https://example.com/path", "http://example.com",
+				"example.com", "https://example.com/", "ftp://example.com" }) {
+			mvc.perform(put(url).contentType(MediaType.APPLICATION_JSON)
+					.content("{\"allowedOrigins\":[\"https://ok.example.com\",\"" + bad + "\"]}"))
+					.andExpect(status().isBadRequest()).andExpect(jsonPath("$.detail").value(
+							org.hamcrest.Matchers.containsString(bad)));
+		}
+		String tooMany = java.util.stream.IntStream.range(0, 21).mapToObj(i -> "\"https://s" + i + ".example.com\"")
+				.collect(java.util.stream.Collectors.joining(","));
+		mvc.perform(put(url).contentType(MediaType.APPLICATION_JSON).content("{\"allowedOrigins\":[" + tooMany + "]}"))
+				.andExpect(status().isBadRequest());
+		mvc.perform(get(url)).andExpect(jsonPath("$.allowedOrigins.length()").value(1))
+				.andExpect(jsonPath("$.allowedOrigins[0]").value("https://keep.example.com"));
+	}
+
+	@Test
+	void allowedOriginsOfOneTenantDoNotAppearInAnother() throws Exception {
+		String a = newTenant();
+		String b = newTenant();
+		mvc.perform(put("/api/v1/tenants/" + a + "/settings").contentType(MediaType.APPLICATION_JSON)
+				.content("{\"allowedOrigins\":[\"https://a.example.com\"]}")).andExpect(status().isOk());
+
+		mvc.perform(get("/api/v1/tenants/" + b + "/settings")).andExpect(jsonPath("$.allowedOrigins").isEmpty());
+	}
+
+	@Test
 	void limitsDefaultsThenCreateThenUpdateAndCrossFieldRuleKeepsStoredValues() throws Exception {
 		String t = newTenant();
 		String url = "/api/v1/tenants/" + t + "/limits";

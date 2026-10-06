@@ -25,6 +25,10 @@ class ConfigurationRepositoryTest {
 	TenantLimitsRepository limitsRepository;
 	@Autowired
 	TenantRepository tenantRepository;
+	@Autowired
+	jakarta.persistence.EntityManager em;
+	@Autowired
+	org.springframework.jdbc.core.JdbcTemplate jdbc;
 
 	Long tenantA;
 	Long tenantB;
@@ -47,6 +51,64 @@ class ConfigurationRepositoryTest {
 		assertThat(found.getVersion()).isZero();
 		assertThat(found.getCreatedAt()).isNotNull();
 		assertThat(settingsRepository.findByTenantId(tenantB)).isEmpty();
+	}
+
+	@Test
+	void allowedOriginsRoundTripReplaceAndClear() {
+		TenantSettings s = TenantSettings.create(tenantA);
+		s.replace(null, null, java.util.List.of("https://b.example.com", "https://a.example.com"));
+		settingsRepository.saveAndFlush(s);
+		clear();
+
+		TenantSettings found = settingsRepository.findByTenantId(tenantA).orElseThrow();
+		assertThat(found.getAllowedOrigins()).containsExactly("https://a.example.com", "https://b.example.com");
+
+		found.replace(null, null, java.util.List.of("http://localhost:3000"));
+		settingsRepository.saveAndFlush(found);
+		clear();
+		found = settingsRepository.findByTenantId(tenantA).orElseThrow();
+		assertThat(found.getAllowedOrigins()).containsExactly("http://localhost:3000");
+
+		found.replace(null, null, null);
+		settingsRepository.saveAndFlush(found);
+		clear();
+		assertThat(settingsRepository.findByTenantId(tenantA).orElseThrow().getAllowedOrigins()).isEmpty();
+	}
+
+	@Test
+	void allowedOriginsAreScopedToTheirSettingsRow() {
+		TenantSettings a = TenantSettings.create(tenantA);
+		a.replace(null, null, java.util.List.of("https://a.example.com"));
+		settingsRepository.saveAndFlush(a);
+		settingsRepository.saveAndFlush(TenantSettings.create(tenantB));
+		clear();
+
+		assertThat(settingsRepository.findByTenantId(tenantB).orElseThrow().getAllowedOrigins()).isEmpty();
+	}
+
+	@Test
+	void deletingSettingsCascadesToAllowedOrigins() {
+		TenantSettings s = TenantSettings.create(tenantA);
+		s.replace(null, null, java.util.List.of("https://a.example.com"));
+		settingsRepository.saveAndFlush(s);
+		clear();
+
+		jdbc.update("delete from tenant_settings");
+
+		assertThat(jdbc.queryForObject("select count(*) from tenant_settings_allowed_origins", Integer.class))
+				.isZero();
+	}
+
+	@Test
+	void databaseRejectsOriginsOfADeletedOrUnknownSettingsRow() {
+		assertThatThrownBy(() -> jdbc.update(
+				"insert into tenant_settings_allowed_origins (tenant_settings_id, origin) values (999999, 'https://x.example.com')"))
+				.isInstanceOf(DataIntegrityViolationException.class);
+	}
+
+	private void clear() {
+		em.flush();
+		em.clear();
 	}
 
 	@Test
