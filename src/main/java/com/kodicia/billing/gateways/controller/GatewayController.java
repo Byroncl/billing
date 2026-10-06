@@ -1,5 +1,8 @@
 package com.kodicia.billing.gateways.controller;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
 import com.kodicia.billing.gateways.dto.CreateGatewayRequest;
 import com.kodicia.billing.gateways.dto.GatewayFilter;
 import com.kodicia.billing.gateways.dto.GatewayPageRequests;
@@ -26,6 +29,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /** Platform-level gateway catalog. There is no DELETE: deactivating is a flag. */
+@Tag(name = "Gateways", description = "Payment gateways supported by the platform.")
 @RestController
 @RequestMapping("/api/v1/gateways")
 public class GatewayController {
@@ -48,6 +52,7 @@ public class GatewayController {
 	}
 
 	@PostMapping
+	@Operation(summary = "Create a gateway")
 	public ResponseEntity<GatewayResponse> create(@Valid @RequestBody CreateGatewayRequest request) {
 		GatewayResponse body = GatewayResponse
 				.from(createGateway.execute(request.code(), request.name(), request.description()));
@@ -55,11 +60,13 @@ public class GatewayController {
 	}
 
 	@GetMapping("/{publicId}")
+	@Operation(summary = "Get a gateway")
 	public GatewayResponse get(@PathVariable UUID publicId) {
 		return GatewayResponse.from(getGateway.execute(publicId));
 	}
 
 	@GetMapping
+	@Operation(summary = "List gateways")
 	public PageResponse<GatewayResponse> list(@RequestParam(required = false) Boolean active,
 			@RequestParam(required = false) String code, @RequestParam(required = false) String name,
 			@RequestParam(defaultValue = "0") int page,
@@ -71,16 +78,19 @@ public class GatewayController {
 	}
 
 	@PatchMapping("/{publicId}")
+	@Operation(summary = "Update a gateway")
 	public GatewayResponse update(@PathVariable UUID publicId, @Valid @RequestBody UpdateGatewayRequest request) {
 		return GatewayResponse.from(updateGateway.execute(publicId, request.name(), request.description()));
 	}
 
 	@PostMapping("/{publicId}/activate")
+	@Operation(summary = "Activate a gateway")
 	public GatewayResponse activate(@PathVariable UUID publicId) {
 		return GatewayResponse.from(activateGateway.execute(publicId));
 	}
 
 	@PostMapping("/{publicId}/deactivate")
+	@Operation(summary = "Deactivate a gateway")
 	public GatewayResponse deactivate(@PathVariable UUID publicId) {
 		return GatewayResponse.from(deactivateGateway.execute(publicId));
 	}

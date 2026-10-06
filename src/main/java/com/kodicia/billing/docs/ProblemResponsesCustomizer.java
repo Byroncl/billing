@@ -1,0 +1,114 @@
+package com.kodicia.billing.docs;
+
+import io.swagger.v3.oas.models.Components;
+import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.Operation;
+import io.swagger.v3.oas.models.PathItem;
+import io.swagger.v3.oas.models.media.Content;
+import io.swagger.v3.oas.models.media.IntegerSchema;
+import io.swagger.v3.oas.models.media.MediaType;
+import io.swagger.v3.oas.models.media.ObjectSchema;
+import io.swagger.v3.oas.models.media.Schema;
+import io.swagger.v3.oas.models.media.StringSchema;
+import io.swagger.v3.oas.models.responses.ApiResponse;
+import io.swagger.v3.oas.models.responses.ApiResponses;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import org.springdoc.core.customizers.OpenApiCustomizer;
+
+/**
+ * Adds the shared RFC 7807 {@code ProblemDetail} schema and, per operation, only the error codes it can really
+ * return (derived from the group, the HTTP method, the path and the presence of a body or query parameters).
+ */
+class ProblemResponsesCustomizer implements OpenApiCustomizer {
+
+	private static final String PROBLEM_JSON = "application/problem+json";
+
+	private final String group;
+
+	ProblemResponsesCustomizer(String group) {
+		this.group = group;
+	}
+
+	@Override
+	public void customise(OpenAPI api) {
+		if (api.getComponents() == null) {
+			api.components(new Components());
+		}
+		api.getComponents().addSchemas("ProblemDetail", problemDetail());
+		if (api.getPaths() == null) {
+			return;
+		}
+		api.getPaths().forEach((path, item) -> item.readOperationsMap()
+				.forEach((method, op) -> codes(path, method, op).forEach((code, text) -> add(op, code, text))));
+	}
+
+	private Map<String, String> codes(String path, PathItem.HttpMethod method, Operation op) {
+		Map<String, String> codes = new LinkedHashMap<>();
+		boolean write = method != PathItem.HttpMethod.GET;
+		boolean hasInput = op.getRequestBody() != null || (op.getParameters() != null
+				&& op.getParameters().stream().anyMatch(p -> "query".equals(p.getIn())));
+		boolean byId = path.contains("{");
+		switch (group) {
+			case "merchant" -> {
+				if (hasInput) {
+					codes.put("400", "Invalid request.");
+				}
+				codes.put("401", "Missing, invalid or revoked API key.");
+				codes.put("403", "The key lacks the required scope or the request IP is not allowed.");
+				if (byId) {
+					codes.put("404", "Not found for this tenant.");
+				}
+				if (write) {
+					codes.put("409", "No active gateway available for the tenant.");
+					codes.put("422", "A tenant limit was exceeded.");
+				}
+			}
+			case "widget" -> {
+				codes.put("401", "Missing or invalid checkout token.");
+				codes.put("403", "The request origin is not allowed for this tenant.");
+				codes.put("404", "Checkout session not found.");
+				codes.put("410", "The checkout session expired or is already used.");
+				if (write) {
+					codes.put("409", "No active gateway available for the tenant.");
+					codes.put("422", "A tenant limit was exceeded.");
+				}
+			}
+			default -> {
+				if (hasInput) {
+					codes.put("400", "Invalid request.");
+				}
+				if (byId || path.contains("{tenantPublicId}")) {
+					codes.put("404", "Resource not found.");
+				}
+				if (write) {
+					codes.put("409", "The resource is in a state that does not allow this operation or already exists.");
+				}
+			}
+		}
+		return codes;
+	}
+
+	private void add(Operation op, String code, String description) {
+		if (op.getResponses() == null) {
+			op.setResponses(new ApiResponses());
+		}
+		if (op.getResponses().containsKey(code)) {
+			return;
+		}
+		Schema<?> ref = new Schema<>().$ref("#/components/schemas/ProblemDetail");
+		op.getResponses().addApiResponse(code, new ApiResponse().description(description)
+				.content(new Content().addMediaType(PROBLEM_JSON, new MediaType().schema(ref))));
+	}
+
+	private Schema<?> problemDetail() {
+		ObjectSchema schema = new ObjectSchema();
+		schema.description("RFC 7807 problem document.");
+		schema.addProperty("type", new StringSchema().format("uri").example("about:blank"));
+		schema.addProperty("title", new StringSchema().example("Not Found"));
+		schema.addProperty("status", new IntegerSchema().example(404));
+		schema.addProperty("detail", new StringSchema().example("Resource not found."));
+		schema.addProperty("instance", new StringSchema().format("uri").example("/api/v1/merchant/transactions/..."));
+		return schema;
+	}
+}

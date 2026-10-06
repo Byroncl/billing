@@ -1,5 +1,8 @@
 package com.kodicia.billing.transactions.controller;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
 import com.kodicia.billing.apikeys.domain.ApiKeyScope;
 import com.kodicia.billing.auth.MerchantContext;
 import com.kodicia.billing.shared.PageResponse;
@@ -18,6 +21,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /** Merchant API (X-API-Key): read-only; a transaction of another tenant is a 404. */
+@Tag(name = "Transactions", description = "Read-only access to the tenant's transactions.")
 @RestController
 @RequestMapping("/api/v1/merchant/transactions")
 public class MerchantTransactionController {
@@ -31,12 +35,14 @@ public class MerchantTransactionController {
 	}
 
 	@GetMapping("/{publicId}")
+	@Operation(summary = "Get a transaction")
 	public TransactionResponse get(@PathVariable UUID publicId) {
 		Long tenantId = MerchantContext.requireScope(ApiKeyScope.TRANSACTIONS_READ).tenantId();
 		return TransactionResponse.from(getTransaction.execute(tenantId, publicId));
 	}
 
 	@GetMapping
+	@Operation(summary = "List transactions")
 	public PageResponse<TransactionResponse> list(@RequestParam(required = false) TransactionStatus status,
 			@RequestParam(required = false) String externalId, @RequestParam(required = false) String gatewayCode,
 			@RequestParam(required = false) Instant createdFrom, @RequestParam(required = false) Instant createdTo,

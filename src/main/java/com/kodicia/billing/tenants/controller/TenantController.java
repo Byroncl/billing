@@ -1,5 +1,8 @@
 package com.kodicia.billing.tenants.controller;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
 import com.kodicia.billing.tenants.dto.CreateTenantRequest;
 import com.kodicia.billing.tenants.dto.TenantFilter;
 import com.kodicia.billing.tenants.dto.TenantPageRequests;
@@ -28,6 +31,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "Tenants", description = "Tenant (merchant) accounts.")
 @RestController
 @RequestMapping("/api/v1/tenants")
 public class TenantController {
@@ -55,6 +59,7 @@ public class TenantController {
 	}
 
 	@PostMapping
+	@Operation(summary = "Create a tenant")
 	public ResponseEntity<TenantResponse> create(@Valid @RequestBody CreateTenantRequest request) {
 		TenantResponse body = TenantResponse.from(createTenant.execute(request.name(), request.slug(),
 				request.description(), request.profilePhotoUrl(), request.email()));
@@ -62,11 +67,13 @@ public class TenantController {
 	}
 
 	@GetMapping("/{publicId}")
+	@Operation(summary = "Get a tenant")
 	public TenantResponse get(@PathVariable UUID publicId) {
 		return TenantResponse.from(getTenant.execute(publicId));
 	}
 
 	@GetMapping
+	@Operation(summary = "List tenants")
 	public TenantPageResponse list(@RequestParam(required = false) Boolean active,
 			@RequestParam(required = false) Boolean blocked, @RequestParam(required = false) String name,
 			@RequestParam(required = false) String email, @RequestParam(required = false) String slug,
@@ -80,27 +87,32 @@ public class TenantController {
 	}
 
 	@PatchMapping("/{publicId}")
+	@Operation(summary = "Update a tenant")
 	public TenantResponse update(@PathVariable UUID publicId, @Valid @RequestBody UpdateTenantRequest request) {
 		return TenantResponse.from(updateTenant.execute(publicId, request.name(), request.description(),
 				request.profilePhotoUrl(), request.email()));
 	}
 
 	@PostMapping("/{publicId}/activate")
+	@Operation(summary = "Activate a tenant")
 	public TenantResponse activate(@PathVariable UUID publicId) {
 		return TenantResponse.from(activateTenant.execute(publicId));
 	}
 
 	@PostMapping("/{publicId}/deactivate")
+	@Operation(summary = "Deactivate a tenant")
 	public TenantResponse deactivate(@PathVariable UUID publicId) {
 		return TenantResponse.from(deactivateTenant.execute(publicId));
 	}
 
 	@PostMapping("/{publicId}/block")
+	@Operation(summary = "Block a tenant")
 	public TenantResponse block(@PathVariable UUID publicId) {
 		return TenantResponse.from(blockTenant.execute(publicId));
 	}
 
 	@PostMapping("/{publicId}/unblock")
+	@Operation(summary = "Unblock a tenant")
 	public TenantResponse unblock(@PathVariable UUID publicId) {
 		return TenantResponse.from(unblockTenant.execute(publicId));
 	}

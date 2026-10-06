@@ -1,5 +1,8 @@
 package com.kodicia.billing.gateways.controller;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
 import com.kodicia.billing.gateways.dto.CreateTenantGatewayRequest;
 import com.kodicia.billing.gateways.dto.GatewayPageRequests;
 import com.kodicia.billing.gateways.dto.ReplaceCredentialsRequest;
@@ -26,6 +29,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /** Per-tenant gateway enablement. Credentials are write-only; there is no DELETE (disabling is a flag). */
+@Tag(name = "Tenant gateways", description = "Gateways configured for a tenant, with write-only credentials.")
 @RestController
 @RequestMapping("/api/v1/tenants/{tenantPublicId}/gateways")
 public class TenantGatewayController {
@@ -49,6 +53,7 @@ public class TenantGatewayController {
 	}
 
 	@PostMapping
+	@Operation(summary = "Configure a gateway for a tenant")
 	public ResponseEntity<TenantGatewayResponse> create(@PathVariable UUID tenantPublicId,
 			@Valid @RequestBody CreateTenantGatewayRequest request) {
 		TenantGatewayResponse body = TenantGatewayResponse.from(tenantPublicId,
@@ -59,11 +64,13 @@ public class TenantGatewayController {
 	}
 
 	@GetMapping("/{publicId}")
+	@Operation(summary = "Get a tenant gateway")
 	public TenantGatewayResponse get(@PathVariable UUID tenantPublicId, @PathVariable UUID publicId) {
 		return TenantGatewayResponse.from(tenantPublicId, getTenantGateway.execute(tenantPublicId, publicId));
 	}
 
 	@GetMapping
+	@Operation(summary = "List a tenant's gateways")
 	public PageResponse<TenantGatewayResponse> list(@PathVariable UUID tenantPublicId,
 			@RequestParam(required = false) Boolean enabled, @RequestParam(required = false) String gatewayCode,
 			@RequestParam(defaultValue = "0") int page,
@@ -76,6 +83,7 @@ public class TenantGatewayController {
 	}
 
 	@PatchMapping("/{publicId}")
+	@Operation(summary = "Replace a tenant gateway's credentials")
 	public TenantGatewayResponse replaceCredentials(@PathVariable UUID tenantPublicId, @PathVariable UUID publicId,
 			@Valid @RequestBody ReplaceCredentialsRequest request) {
 		return TenantGatewayResponse.from(tenantPublicId,
@@ -83,11 +91,13 @@ public class TenantGatewayController {
 	}
 
 	@PostMapping("/{publicId}/enable")
+	@Operation(summary = "Enable a tenant gateway")
 	public TenantGatewayResponse enable(@PathVariable UUID tenantPublicId, @PathVariable UUID publicId) {
 		return TenantGatewayResponse.from(tenantPublicId, enableTenantGateway.execute(tenantPublicId, publicId));
 	}
 
 	@PostMapping("/{publicId}/disable")
+	@Operation(summary = "Disable a tenant gateway")
 	public TenantGatewayResponse disable(@PathVariable UUID tenantPublicId, @PathVariable UUID publicId) {
 		return TenantGatewayResponse.from(tenantPublicId, disableTenantGateway.execute(tenantPublicId, publicId));
 	}

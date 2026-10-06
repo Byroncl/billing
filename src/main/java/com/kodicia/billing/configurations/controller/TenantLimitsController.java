@@ -1,5 +1,8 @@
 package com.kodicia.billing.configurations.controller;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
 import com.kodicia.billing.configurations.dto.PutTenantLimitsRequest;
 import com.kodicia.billing.configurations.dto.TenantLimitsResponse;
 import com.kodicia.billing.configurations.usecase.GetTenantLimits;
@@ -15,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /** Tenant limits (USD): GET (all-null defaults when none stored) and PUT (upsert). No DELETE/POST/PATCH. */
+@Tag(name = "Tenant limits", description = "Per-tenant payment limits.")
 @RestController
 @RequestMapping("/api/v1/tenants/{tenantPublicId}/limits")
 public class TenantLimitsController {
@@ -28,11 +32,13 @@ public class TenantLimitsController {
 	}
 
 	@GetMapping
+	@Operation(summary = "Get a tenant's limits")
 	public TenantLimitsResponse get(@PathVariable UUID tenantPublicId) {
 		return TenantLimitsResponse.from(tenantPublicId, getLimits.execute(tenantPublicId));
 	}
 
 	@PutMapping
+	@Operation(summary = "Replace a tenant's limits")
 	public TenantLimitsResponse put(@PathVariable UUID tenantPublicId,
 			@Valid @RequestBody PutTenantLimitsRequest request) {
 		return TenantLimitsResponse.from(tenantPublicId, Optional.of(putLimits.execute(tenantPublicId,

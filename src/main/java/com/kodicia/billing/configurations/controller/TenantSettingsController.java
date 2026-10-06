@@ -1,5 +1,8 @@
 package com.kodicia.billing.configurations.controller;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
 import com.kodicia.billing.configurations.dto.PutTenantSettingsRequest;
 import com.kodicia.billing.configurations.dto.TenantSettingsResponse;
 import com.kodicia.billing.configurations.usecase.GetTenantSettings;
@@ -15,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /** Tenant settings: GET (all-null defaults when none stored) and PUT (upsert). No DELETE/POST/PATCH. */
+@Tag(name = "Tenant settings", description = "Per-tenant settings such as webhook URL and allowed origins.")
 @RestController
 @RequestMapping("/api/v1/tenants/{tenantPublicId}/settings")
 public class TenantSettingsController {
@@ -28,11 +32,13 @@ public class TenantSettingsController {
 	}
 
 	@GetMapping
+	@Operation(summary = "Get a tenant's settings")
 	public TenantSettingsResponse get(@PathVariable UUID tenantPublicId) {
 		return TenantSettingsResponse.from(tenantPublicId, getSettings.execute(tenantPublicId));
 	}
 
 	@PutMapping
+	@Operation(summary = "Replace a tenant's settings")
 	public TenantSettingsResponse put(@PathVariable UUID tenantPublicId,
 			@Valid @RequestBody PutTenantSettingsRequest request) {
 		return TenantSettingsResponse.from(tenantPublicId,

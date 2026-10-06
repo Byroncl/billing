@@ -1,5 +1,8 @@
 package com.kodicia.billing.users.controller;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
 import com.kodicia.billing.shared.PageResponse;
 import com.kodicia.billing.users.domain.User;
 import com.kodicia.billing.users.dto.CreateUserRequest;
@@ -29,6 +32,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "Users", description = "Users of a tenant.")
 @RestController
 @RequestMapping("/api/v1/tenants/{tenantPublicId}/users")
 public class UserController {
@@ -56,6 +60,7 @@ public class UserController {
 	}
 
 	@PostMapping
+	@Operation(summary = "Create a user")
 	public ResponseEntity<UserResponse> create(@PathVariable UUID tenantPublicId,
 			@Valid @RequestBody CreateUserRequest request) {
 		User user = createUser.execute(tenantPublicId, request.email(), request.password(), request.firstName(),
@@ -66,11 +71,13 @@ public class UserController {
 	}
 
 	@GetMapping("/{publicId}")
+	@Operation(summary = "Get a user")
 	public UserResponse get(@PathVariable UUID tenantPublicId, @PathVariable UUID publicId) {
 		return UserResponse.from(tenantPublicId, getUser.execute(tenantPublicId, publicId));
 	}
 
 	@GetMapping
+	@Operation(summary = "List a tenant's users")
 	public PageResponse<UserResponse> list(@PathVariable UUID tenantPublicId,
 			@RequestParam(required = false) Boolean active, @RequestParam(required = false) Boolean blocked,
 			@RequestParam(required = false) String name, @RequestParam(required = false) String email,
@@ -86,6 +93,7 @@ public class UserController {
 	}
 
 	@PatchMapping("/{publicId}")
+	@Operation(summary = "Update a user")
 	public UserResponse update(@PathVariable UUID tenantPublicId, @PathVariable UUID publicId,
 			@Valid @RequestBody UpdateUserRequest request) {
 		return UserResponse.from(tenantPublicId, updateUser.execute(tenantPublicId, publicId, request.firstName(),
@@ -93,21 +101,25 @@ public class UserController {
 	}
 
 	@PostMapping("/{publicId}/activate")
+	@Operation(summary = "Activate a user")
 	public UserResponse activate(@PathVariable UUID tenantPublicId, @PathVariable UUID publicId) {
 		return UserResponse.from(tenantPublicId, activateUser.execute(tenantPublicId, publicId));
 	}
 
 	@PostMapping("/{publicId}/deactivate")
+	@Operation(summary = "Deactivate a user")
 	public UserResponse deactivate(@PathVariable UUID tenantPublicId, @PathVariable UUID publicId) {
 		return UserResponse.from(tenantPublicId, deactivateUser.execute(tenantPublicId, publicId));
 	}
 
 	@PostMapping("/{publicId}/block")
+	@Operation(summary = "Block a user")
 	public UserResponse block(@PathVariable UUID tenantPublicId, @PathVariable UUID publicId) {
 		return UserResponse.from(tenantPublicId, blockUser.execute(tenantPublicId, publicId));
 	}
 
 	@PostMapping("/{publicId}/unblock")
+	@Operation(summary = "Unblock a user")
 	public UserResponse unblock(@PathVariable UUID tenantPublicId, @PathVariable UUID publicId) {
 		return UserResponse.from(tenantPublicId, unblockUser.execute(tenantPublicId, publicId));
 	}

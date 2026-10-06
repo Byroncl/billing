@@ -1,5 +1,8 @@
 package com.kodicia.billing.apikeys.controller;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
 import com.kodicia.billing.apikeys.domain.ApiKey;
 import com.kodicia.billing.apikeys.domain.ApiKeyScope;
 import com.kodicia.billing.apikeys.dto.ApiKeyFilter;
@@ -29,6 +32,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "API keys", description = "Secret API keys a tenant uses on the Merchant API.")
 @RestController
 @RequestMapping("/api/v1/tenants/{tenantPublicId}/api-keys")
 public class ApiKeyController {
@@ -51,6 +55,7 @@ public class ApiKeyController {
 	}
 
 	@PostMapping
+	@Operation(summary = "Create an API key (the secret is returned only once)")
 	public ResponseEntity<CreatedApiKeyResponse> create(@PathVariable UUID tenantPublicId,
 			@Valid @RequestBody CreateApiKeyRequest request) {
 		var created = createApiKey.execute(tenantPublicId, request.name(), request.scopes(), request.expiresAt(),
@@ -61,11 +66,13 @@ public class ApiKeyController {
 	}
 
 	@GetMapping("/{publicId}")
+	@Operation(summary = "Get an API key")
 	public ApiKeyResponse get(@PathVariable UUID tenantPublicId, @PathVariable UUID publicId) {
 		return ApiKeyResponse.from(tenantPublicId, getApiKey.execute(tenantPublicId, publicId));
 	}
 
 	@GetMapping
+	@Operation(summary = "List a tenant's API keys")
 	public PageResponse<ApiKeyResponse> list(@PathVariable UUID tenantPublicId,
 			@RequestParam(required = false) Boolean active, @RequestParam(required = false) String name,
 			@RequestParam(required = false) String scope, @RequestParam(required = false) Boolean expired,
@@ -80,6 +87,7 @@ public class ApiKeyController {
 	}
 
 	@PatchMapping("/{publicId}")
+	@Operation(summary = "Update an API key")
 	public ApiKeyResponse update(@PathVariable UUID tenantPublicId, @PathVariable UUID publicId,
 			@Valid @RequestBody UpdateApiKeyRequest request) {
 		ApiKey key = updateApiKey.execute(tenantPublicId, publicId, request.name(), request.scopes(),
@@ -88,11 +96,13 @@ public class ApiKeyController {
 	}
 
 	@PostMapping("/{publicId}/activate")
+	@Operation(summary = "Activate an API key")
 	public ApiKeyResponse activate(@PathVariable UUID tenantPublicId, @PathVariable UUID publicId) {
 		return ApiKeyResponse.from(tenantPublicId, activateApiKey.execute(tenantPublicId, publicId));
 	}
 
 	@PostMapping("/{publicId}/deactivate")
+	@Operation(summary = "Deactivate an API key")
 	public ApiKeyResponse deactivate(@PathVariable UUID tenantPublicId, @PathVariable UUID publicId) {
 		return ApiKeyResponse.from(tenantPublicId, deactivateApiKey.execute(tenantPublicId, publicId));
 	}

@@ -26,7 +26,7 @@ Interactive API documentation rendered with Scalar, generated from the code (Ope
 - Exposure control: docs are enabled by default for development and switchable per environment through one env var: `springdoc.api-docs.enabled=${DOCS_ENABLED:true}` and `scalar.enabled=${DOCS_ENABLED:true}` (or the verified equivalents). The merchant/widget auth filters must NOT block the docs paths (they only cover their own prefixes today; keep it that way and test it). Document in the feature file that production should set `DOCS_ENABLED=false` for the admin group or put it behind auth once dashboard login exists.
 
 ## Tasks
-- [ ] T14 API docs with Scalar: pom dependencies, 3 groups, security schemes, tags/summaries on all controllers, error-response customizer, examples, env switch, tests (route: delegated writer session dev-k; trigger: 2+ non-trivial files)
+- [x] T14 API docs with Scalar: pom dependencies, 3 groups, security schemes, tags/summaries on all controllers, error-response customizer, examples, env switch, tests (route: delegated writer session dev-k; trigger: 2+ non-trivial files)
 
 ## Acceptance
 - `./mvnw -B test` green in the REAL tree (baseline: suite after T12).
@@ -45,7 +45,17 @@ Interactive API documentation rendered with Scalar, generated from the code (Ope
 - odd/tasks/api-docs-scalar.md
 
 ## Progress / evidence
-(pending)
+T14 done (delegated writer; not committed by the writer).
+- RED: tests written first (`src/test/java/com/kodicia/billing/docs/ApiDocsTest.java`, `ApiDocsDisabledTest.java`), run before any main change: 10 failures in ApiDocsTest (every `/v3/api-docs/{group}` and `/scalar` returned 404); the 2 DOCS_ENABLED=false tests passed trivially at that point (404 anyway) and became meaningful once the enabled test passed.
+- GREEN: full `./mvnw -B test` = 767 tests, 0 failures (755 baseline + 12 new), BUILD SUCCESS.
+- Resolved versions (pom properties `springdoc.version`, `scalar.version`): `org.springdoc:springdoc-openapi-starter-webmvc-api:3.1.1`, `com.scalar.maven:scalar-webmvc:0.6.78` (pulls `scalar-core:0.6.78`). Both resolve and run on Spring Boot 4.1.1.
+- OpenAPI JSON: `/v3/api-docs/admin`, `/v3/api-docs/merchant`, `/v3/api-docs/widget` (also `/v3/api-docs`). Scalar UI: `/scalar` (JS at `/scalar/scalar.js`), sources switch between merchant (default), widget, admin.
+- Property keys (observed working): `springdoc.api-docs.enabled=${DOCS_ENABLED:true}`, `springdoc.swagger-ui.enabled=false`, `scalar.enabled=${DOCS_ENABLED:true}`, `scalar.path=/scalar`, `scalar.sources[n].url|title|slug|isDefault`, plus `kodicia.docs.version=@project.version@` (Maven-filtered, feeds info.version).
+- DOCS_ENABLED=false: `/v3/api-docs`, `/v3/api-docs/{group}` and `/scalar` all return 404 (tested). Production should set it to false (admin group has no auth yet).
+- Fallback NOT used (static page), but DEVIATION: scalar-webmvc's `ScalarWebMvcAutoConfiguration` is not discovered by Boot 4.1.1 from its `AutoConfiguration.imports` (absent from the condition report), so `docs/ScalarConfig.java` imports it explicitly with `@Import`; it remains conditional on `scalar.enabled`.
+- Note: `src/test/resources/application.properties` shadows the main one on the classpath, so the docs/scalar keys are repeated there (without `springdoc.swagger-ui`/version).
+- Files: pom.xml (2 deps + 2 version properties); `docs/OpenApiConfig.java` (3 `GroupedOpenApi`, info, security schemes `ApiKeyAuth` X-API-Key on merchant, `CheckoutToken` X-Checkout-Token on widget, admin documented as unauthenticated), `docs/ProblemResponsesCustomizer.java` (ProblemDetail schema + per-operation 400/401/403/404/409/410/422 derived by group/method/path), `docs/ScalarConfig.java`; `@Tag` + `@Operation(summary)` on the 11 controllers; `@Schema` descriptions/examples on CreateCheckoutSessionRequest, CreatedCheckoutSessionResponse (token "returned only once", placeholder `cst_EXAMPLE...`) and PaymentResponse; both application.properties; the two test classes.
+- Not done: `@Parameter` descriptions on list query params and per-operation examples beyond the DTO-level ones; error codes are rule-derived, not verified per operation against every use case.
 
 ## Next step
 Dashboard authentication, then protect or disable the admin docs in production; the widget project last (the widget's own docs can reuse the `widget` group).
