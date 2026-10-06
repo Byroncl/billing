@@ -1,0 +1,140 @@
+package com.kodicia.billing.gateways.domain;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.Table;
+import jakarta.persistence.Version;
+import java.time.Instant;
+import java.util.UUID;
+
+/** A catalog gateway enabled for one tenant, with that tenant's encrypted credentials. */
+@Entity
+@Table(name = "tenant_gateways")
+public class TenantGateway {
+
+	/** Internal surrogate key. Never exposed in the API. */
+	@Id
+	@GeneratedValue(strategy = GenerationType.IDENTITY)
+	private Long id;
+
+	/** Application-assigned identifier; the only id exposed in the API. */
+	@Column(name = "public_id", nullable = false, unique = true, updatable = false)
+	private UUID publicId;
+
+	/** Internal id of the owning tenant (plain value: no JPA relation across modules). */
+	@Column(name = "tenant_id", nullable = false, updatable = false)
+	private Long tenantId;
+
+	@ManyToOne(fetch = FetchType.EAGER, optional = false)
+	@JoinColumn(name = "gateway_id", nullable = false, updatable = false)
+	private Gateway gateway;
+
+	/** AES-256-GCM ciphertext (base64, IV prepended); never exposed or logged. */
+	@Column(name = "credentials_encrypted", nullable = false, columnDefinition = "text")
+	private String credentialsEncrypted;
+
+	@Column(name = "is_enabled", nullable = false)
+	private boolean enabled;
+
+	@Column(name = "created_at", nullable = false, updatable = false)
+	private Instant createdAt;
+
+	@Column(name = "updated_at", nullable = false)
+	private Instant updatedAt;
+
+	@Version
+	@Column(nullable = false)
+	private Long version;
+
+	protected TenantGateway() {
+	}
+
+	/** Creates an enabled entry; {@code credentialsEncrypted} must already be encrypted. */
+	public static TenantGateway create(Long tenantId, Gateway gateway, String credentialsEncrypted) {
+		TenantGateway tg = new TenantGateway();
+		tg.publicId = UUID.randomUUID();
+		tg.tenantId = tenantId;
+		tg.gateway = gateway;
+		tg.credentialsEncrypted = credentialsEncrypted;
+		tg.enabled = true;
+		tg.createdAt = Instant.now();
+		tg.updatedAt = tg.createdAt;
+		return tg;
+	}
+
+	/** Replaces the stored (already encrypted) credentials. */
+	public void replaceCredentials(String newCredentialsEncrypted) {
+		this.credentialsEncrypted = newCredentialsEncrypted;
+		touch();
+	}
+
+	/** Idempotent: returns true only when the state changed (no-op leaves updatedAt untouched). */
+	public boolean enable() {
+		return setEnabled(true);
+	}
+
+	public boolean disable() {
+		return setEnabled(false);
+	}
+
+	private boolean setEnabled(boolean value) {
+		if (this.enabled == value) {
+			return false;
+		}
+		this.enabled = value;
+		touch();
+		return true;
+	}
+
+	private void touch() {
+		this.updatedAt = Instant.now();
+	}
+
+	public Long getId() {
+		return id;
+	}
+
+	public UUID getPublicId() {
+		return publicId;
+	}
+
+	public Long getTenantId() {
+		return tenantId;
+	}
+
+	public Gateway getGateway() {
+		return gateway;
+	}
+
+	public String getCredentialsEncrypted() {
+		return credentialsEncrypted;
+	}
+
+	public boolean isEnabled() {
+		return enabled;
+	}
+
+	public Instant getCreatedAt() {
+		return createdAt;
+	}
+
+	public Instant getUpdatedAt() {
+		return updatedAt;
+	}
+
+	public Long getVersion() {
+		return version;
+	}
+
+	/** Never prints the credentials. */
+	@Override
+	public String toString() {
+		return "TenantGateway[publicId=" + publicId + ", enabled=" + enabled + "]";
+	}
+}
