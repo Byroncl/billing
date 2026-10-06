@@ -5,7 +5,9 @@ import com.kodicia.billing.apikeys.domain.ApiKeyScope;
 import com.kodicia.billing.apikeys.repository.ApiKeyRepository;
 import com.kodicia.billing.apikeys.service.ApiKeySecrets;
 import com.kodicia.billing.configurations.domain.TenantLimits;
+import com.kodicia.billing.configurations.domain.TenantSettings;
 import com.kodicia.billing.configurations.repository.TenantLimitsRepository;
+import com.kodicia.billing.configurations.repository.TenantSettingsRepository;
 import com.kodicia.billing.gateways.domain.Gateway;
 import com.kodicia.billing.gateways.domain.TenantGateway;
 import com.kodicia.billing.gateways.repository.GatewayRepository;
@@ -35,7 +37,7 @@ import org.springframework.transaction.annotation.Transactional;
 /** Seeds tenants, keys, gateways, limits, sessions and transactions over the real stack (rolled back per test). */
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import(FakeGatewayAdapter.Adapters.class)
+@Import({ FakeGatewayAdapter.Adapters.class, FakeWebhookInfra.Fakes.class })
 @Transactional
 abstract class TransactionsTestSupport {
 
@@ -98,6 +100,19 @@ abstract class TransactionsTestSupport {
 	TenantGateway enable(Tenant tenant, Gateway gateway) {
 		return tenantGateways.saveAndFlush(
 				TenantGateway.create(tenant.getId(), gateway, cipher.encrypt("{\"apiKey\":\"gw-secret\"}")));
+	}
+
+	@Autowired
+	TenantSettingsRepository settingsRepository;
+
+	/** Stores webhook settings for the merchant; a null url or secret leaves that part unconfigured. */
+	TenantSettings webhookSettings(Merchant m, String url, String secret) {
+		TenantSettings s = TenantSettings.create(m.tenant().getId());
+		s.replace(url, null);
+		if (secret != null) {
+			s.rotateWebhookSecret(cipher.encrypt(secret));
+		}
+		return settingsRepository.saveAndFlush(s);
 	}
 
 	void setLimits(Merchant m, String max, Integer count, String monthly) {

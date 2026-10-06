@@ -42,6 +42,10 @@ public class TenantSettings {
 	@Column(name = "notification_email")
 	private String notificationEmail;
 
+	/** AES-GCM ciphertext of the webhook signing secret; null when none is configured. Never exposed. */
+	@Column(name = "webhook_secret_encrypted", length = 500)
+	private String webhookSecretEncrypted;
+
 	/** Normalized browser origins allowed on the widget API (see {@link AllowedOrigins}); empty means none. */
 	@ElementCollection(fetch = FetchType.EAGER)
 	@CollectionTable(name = "tenant_settings_allowed_origins", joinColumns = @JoinColumn(name = "tenant_settings_id"))
@@ -88,6 +92,21 @@ public class TenantSettings {
 		this.allowedOrigins.clear();
 		this.allowedOrigins.addAll(normalized);
 		this.updatedAt = Instant.now();
+	}
+
+	/** Stores the already-encrypted signing secret (generate or rotate). {@link #replace} never touches it. */
+	public void rotateWebhookSecret(String encryptedSecret) {
+		this.webhookSecretEncrypted = encryptedSecret;
+		this.updatedAt = Instant.now();
+	}
+
+	public boolean isWebhookSecretConfigured() {
+		return webhookSecretEncrypted != null;
+	}
+
+	/** The ciphertext, for the delivery handler only: never put it in a response. */
+	public String getWebhookSecretEncrypted() {
+		return webhookSecretEncrypted;
 	}
 
 	public Long getId() {

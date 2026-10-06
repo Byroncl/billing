@@ -202,8 +202,10 @@ class CheckoutWidgetApiTest extends TransactionsTestSupport {
 		runWorker();
 		assertThat(transactions.findAll()).extracting(Transaction::getStatus)
 				.containsExactlyInAnyOrder(TransactionStatus.DECLINED, TransactionStatus.FAILED);
-		// Explicit gateway outcomes are final: both jobs are done, nothing is retried.
-		assertThat(jobs.findAll()).extracting(OutboxJob::getStatus).containsOnly(OutboxStatus.DONE);
+		// Explicit gateway outcomes are final: both CHARGE jobs are done, nothing is retried. (Each final status also
+		// queues a WEBHOOK job, which is not part of this charge behaviour: see WebhookEnqueueTest.)
+		assertThat(jobs.findAll().stream().filter(j -> j.getType().equals("CHARGE"))).extracting(OutboxJob::getStatus)
+				.hasSize(2).containsOnly(OutboxStatus.DONE);
 	}
 
 	@Test

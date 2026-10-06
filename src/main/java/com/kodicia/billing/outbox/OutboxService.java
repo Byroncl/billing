@@ -36,7 +36,13 @@ public class OutboxService {
 	 */
 	@Transactional
 	public OutboxJob enqueue(String type, Long aggregateId, Map<String, Object> payload) {
-		return jobs.saveAndFlush(OutboxJob.create(type, aggregateId, payload, properties.maxAttempts(), clock.instant()));
+		return enqueue(type, aggregateId, payload, properties.maxAttempts());
+	}
+
+	/** Like {@link #enqueue(String, Long, Map)} with a job-type specific attempts limit (e.g. webhooks). */
+	@Transactional
+	public OutboxJob enqueue(String type, Long aggregateId, Map<String, Object> payload, int maxAttempts) {
+		return jobs.saveAndFlush(OutboxJob.create(type, aggregateId, payload, maxAttempts, clock.instant()));
 	}
 
 	/**

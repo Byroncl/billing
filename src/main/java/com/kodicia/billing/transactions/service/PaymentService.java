@@ -12,6 +12,7 @@ import com.kodicia.billing.transactions.dto.TransactionFilter;
 import com.kodicia.billing.transactions.repository.CheckoutSessionRepository;
 import com.kodicia.billing.transactions.repository.TransactionRepository;
 import com.kodicia.billing.transactions.repository.TransactionSpecifications;
+import com.kodicia.billing.transactions.webhook.WebhookEnqueuer;
 import java.time.Clock;
 import java.util.HashMap;
 import java.util.List;
@@ -33,9 +34,12 @@ public class PaymentService {
 	private final LimitsEnforcer limits;
 	private final Clock clock;
 	private final OutboxService outbox;
+	private final WebhookEnqueuer webhooks;
 
 	public PaymentService(CheckoutSessionRepository sessions, TransactionRepository transactions,
-			GatewayResolver gateways, LimitsEnforcer limits, Clock clock, OutboxService outbox) {
+			GatewayResolver gateways, LimitsEnforcer limits, Clock clock, OutboxService outbox,
+			WebhookEnqueuer webhooks) {
+		this.webhooks = webhooks;
 		this.sessions = sessions;
 		this.transactions = transactions;
 		this.gateways = gateways;
@@ -97,6 +101,8 @@ public class PaymentService {
 		};
 		transaction.applyResult(status, result.gatewayReference());
 		transactions.saveAndFlush(transaction);
+		// Same database transaction: the webhook job exists if and only if the final status commits.
+		webhooks.enqueueFor(transaction);
 		return true;
 	}
 
