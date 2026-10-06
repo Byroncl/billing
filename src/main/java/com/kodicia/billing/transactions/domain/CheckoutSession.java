@@ -1,0 +1,170 @@
+package com.kodicia.billing.transactions.domain;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import jakarta.persistence.Version;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Instant;
+import java.util.Map;
+import java.util.UUID;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+
+/** A short-lived payment intent created by a tenant's backend; the widget pays it with a one-time token. */
+@Entity
+@Table(name = "checkout_sessions")
+public class CheckoutSession {
+
+	/** Internal surrogate key. Never exposed in the API. */
+	@Id
+	@GeneratedValue(strategy = GenerationType.IDENTITY)
+	private Long id;
+
+	@Column(name = "public_id", nullable = false, unique = true, updatable = false)
+	private UUID publicId;
+
+	/** Internal id of the owning tenant (plain value: no JPA relation across modules). */
+	@Column(name = "tenant_id", nullable = false, updatable = false)
+	private Long tenantId;
+
+	@Column(name = "tenant_gateway_id", nullable = false, updatable = false)
+	private Long tenantGatewayId;
+
+	@Column(name = "external_id", nullable = false, updatable = false, length = 100)
+	private String externalId;
+
+	@Column(nullable = false, updatable = false, precision = 12, scale = 2)
+	private BigDecimal amount;
+
+	@Column(length = 255, updatable = false)
+	private String description;
+
+	/** Free JSON object from the tenant; never interpreted by the platform. */
+	@JdbcTypeCode(SqlTypes.JSON)
+	@Column(updatable = false)
+	private Map<String, Object> metadata;
+
+	/** SHA-256 hex of the one-time token; the token itself is never stored. */
+	@Column(name = "token_hash", nullable = false, unique = true, updatable = false, length = 64)
+	private String tokenHash;
+
+	@Enumerated(EnumType.STRING)
+	@Column(nullable = false, length = 20)
+	private CheckoutSessionStatus status;
+
+	@Column(name = "expires_at", nullable = false, updatable = false)
+	private Instant expiresAt;
+
+	@Column(name = "created_at", nullable = false, updatable = false)
+	private Instant createdAt;
+
+	@Column(name = "updated_at", nullable = false)
+	private Instant updatedAt;
+
+	@Version
+	@Column(nullable = false)
+	private Long version;
+
+	protected CheckoutSession() {
+	}
+
+	public static CheckoutSession create(Long tenantId, Long tenantGatewayId, String externalId, BigDecimal amount,
+			String description, Map<String, Object> metadata, String tokenHash, Instant expiresAt, Instant now) {
+		CheckoutSession s = new CheckoutSession();
+		s.publicId = UUID.randomUUID();
+		s.tenantId = tenantId;
+		s.tenantGatewayId = tenantGatewayId;
+		s.externalId = externalId;
+		s.amount = amount.setScale(2, RoundingMode.UNNECESSARY);
+		s.description = description;
+		s.metadata = metadata;
+		s.tokenHash = tokenHash;
+		s.status = CheckoutSessionStatus.OPEN;
+		s.expiresAt = expiresAt;
+		s.createdAt = now;
+		s.updatedAt = now;
+		return s;
+	}
+
+	public boolean isOpenAt(Instant now) {
+		return status == CheckoutSessionStatus.OPEN && expiresAt.isAfter(now);
+	}
+
+	/** @throws IllegalStateException when the session is not OPEN */
+	public void complete() {
+		if (status != CheckoutSessionStatus.OPEN) {
+			throw new IllegalStateException("Only an OPEN session can be completed");
+		}
+		status = CheckoutSessionStatus.COMPLETED;
+		updatedAt = Instant.now();
+	}
+
+	public Long getId() {
+		return id;
+	}
+
+	public UUID getPublicId() {
+		return publicId;
+	}
+
+	public Long getTenantId() {
+		return tenantId;
+	}
+
+	public Long getTenantGatewayId() {
+		return tenantGatewayId;
+	}
+
+	public String getExternalId() {
+		return externalId;
+	}
+
+	public BigDecimal getAmount() {
+		return amount;
+	}
+
+	public String getDescription() {
+		return description;
+	}
+
+	public Map<String, Object> getMetadata() {
+		return metadata;
+	}
+
+	public String getTokenHash() {
+		return tokenHash;
+	}
+
+	public CheckoutSessionStatus getStatus() {
+		return status;
+	}
+
+	public Instant getExpiresAt() {
+		return expiresAt;
+	}
+
+	public Instant getCreatedAt() {
+		return createdAt;
+	}
+
+	public Instant getUpdatedAt() {
+		return updatedAt;
+	}
+
+	public Long getVersion() {
+		return version;
+	}
+
+	/** Never prints the token hash. */
+	@Override
+	public String toString() {
+		return "CheckoutSession[publicId=" + publicId + ", status=" + status + "]";
+	}
+}

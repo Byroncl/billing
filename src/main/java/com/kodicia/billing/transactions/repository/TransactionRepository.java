@@ -1,0 +1,38 @@
+package com.kodicia.billing.transactions.repository;
+
+import com.kodicia.billing.transactions.domain.Transaction;
+import com.kodicia.billing.transactions.domain.TransactionStatus;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+public interface TransactionRepository extends JpaRepository<Transaction, Long>, JpaSpecificationExecutor<Transaction> {
+
+	Optional<Transaction> findByPublicIdAndTenantId(UUID publicId, Long tenantId);
+
+	/** Transactions of the tenant with one of the statuses created in {@code [from, to)}. */
+	@Query("select count(t) from Transaction t where t.tenantId = :tenantId and t.status in :statuses "
+			+ "and t.createdAt >= :from and t.createdAt < :to")
+	long countInWindow(@Param("tenantId") Long tenantId, @Param("statuses") Collection<TransactionStatus> statuses,
+			@Param("from") Instant from, @Param("to") Instant to);
+
+	/** Ids of transactions in {@code status} created before {@code cutoff} that have no job of {@code jobType}. */
+	@Query("select t.id from Transaction t where t.status = :status and t.createdAt < :cutoff "
+			+ "and not exists (select j.id from OutboxJob j where j.type = :jobType and j.aggregateId = t.id) "
+			+ "order by t.createdAt")
+	List<Long> findPendingWithoutJob(@Param("status") TransactionStatus status, @Param("cutoff") Instant cutoff,
+			@Param("jobType") String jobType, Pageable pageable);
+
+	@Query("select coalesce(sum(t.amount), 0) from Transaction t where t.tenantId = :tenantId "
+			+ "and t.status in :statuses and t.createdAt >= :from and t.createdAt < :to")
+	BigDecimal sumInWindow(@Param("tenantId") Long tenantId, @Param("statuses") Collection<TransactionStatus> statuses,
+			@Param("from") Instant from, @Param("to") Instant to);
+}

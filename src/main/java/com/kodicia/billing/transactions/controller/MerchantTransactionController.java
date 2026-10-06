@@ -1,0 +1,52 @@
+package com.kodicia.billing.transactions.controller;
+
+import com.kodicia.billing.apikeys.domain.ApiKeyScope;
+import com.kodicia.billing.auth.MerchantContext;
+import com.kodicia.billing.shared.PageResponse;
+import com.kodicia.billing.transactions.domain.TransactionStatus;
+import com.kodicia.billing.transactions.dto.TransactionFilter;
+import com.kodicia.billing.transactions.dto.TransactionPageRequests;
+import com.kodicia.billing.transactions.dto.TransactionResponse;
+import com.kodicia.billing.transactions.usecase.GetTransaction;
+import com.kodicia.billing.transactions.usecase.ListTransactions;
+import java.time.Instant;
+import java.util.UUID;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+/** Merchant API (X-API-Key): read-only; a transaction of another tenant is a 404. */
+@RestController
+@RequestMapping("/api/v1/merchant/transactions")
+public class MerchantTransactionController {
+
+	private final GetTransaction getTransaction;
+	private final ListTransactions listTransactions;
+
+	public MerchantTransactionController(GetTransaction getTransaction, ListTransactions listTransactions) {
+		this.getTransaction = getTransaction;
+		this.listTransactions = listTransactions;
+	}
+
+	@GetMapping("/{publicId}")
+	public TransactionResponse get(@PathVariable UUID publicId) {
+		Long tenantId = MerchantContext.requireScope(ApiKeyScope.TRANSACTIONS_READ).tenantId();
+		return TransactionResponse.from(getTransaction.execute(tenantId, publicId));
+	}
+
+	@GetMapping
+	public PageResponse<TransactionResponse> list(@RequestParam(required = false) TransactionStatus status,
+			@RequestParam(required = false) String externalId, @RequestParam(required = false) String gatewayCode,
+			@RequestParam(required = false) Instant createdFrom, @RequestParam(required = false) Instant createdTo,
+			@RequestParam(defaultValue = "0") int page,
+			@RequestParam(defaultValue = "" + TransactionPageRequests.DEFAULT_SIZE) int size,
+			@RequestParam(defaultValue = TransactionPageRequests.DEFAULT_SORT) String sort) {
+		Long tenantId = MerchantContext.requireScope(ApiKeyScope.TRANSACTIONS_READ).tenantId();
+		var result = listTransactions.execute(tenantId,
+				new TransactionFilter(status, externalId, gatewayCode, createdFrom, createdTo),
+				TransactionPageRequests.of(page, size, sort));
+		return PageResponse.from(result, result.getContent().stream().map(TransactionResponse::from).toList());
+	}
+}

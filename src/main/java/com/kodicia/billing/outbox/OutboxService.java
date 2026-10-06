@@ -1,0 +1,126 @@
+package com.kodicia.billing.outbox;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.Consumer;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Short database transactions around the outbox table: enqueue (joins the caller's transaction so the job commits
+ * or rolls back with the business change), claim, settle and stale-lock recovery. Never calls a handler.
+ */
+@Service
+public class OutboxService {
+
+	private final OutboxJobRepository jobs;
+	private final OutboxProperties properties;
+	private final OutboxBackoff backoff;
+	private final Clock clock;
+
+	public OutboxService(OutboxJobRepository jobs, OutboxProperties properties, Clock clock) {
+		this.jobs = jobs;
+		this.properties = properties;
+		this.backoff = properties.backoffSchedule();
+		this.clock = clock;
+	}
+
+	/**
+	 * Inserts a job due now. Joins the caller's transaction. The unique (type, aggregate) key rejects a duplicate
+	 * with {@link DataIntegrityViolationException}.
+	 */
+	@Transactional
+	public OutboxJob enqueue(String type, Long aggregateId, Map<String, Object> payload) {
+		return jobs.saveAndFlush(OutboxJob.create(type, aggregateId, payload, properties.maxAttempts(), clock.instant()));
+	}
+
+	/**
+	 * Inserts the job unless one already exists for (type, aggregate), whatever its state. A concurrent insert that
+	 * loses the unique-key race surfaces as {@link DataIntegrityViolationException} to the caller.
+	 *
+	 * @return true when a job was created
+	 */
+	@Transactional
+	public boolean enqueueIfAbsent(String type, Long aggregateId) {
+		if (jobs.existsByTypeAndAggregateId(type, aggregateId)) {
+			return false;
+		}
+		enqueue(type, aggregateId, null);
+		return true;
+	}
+
+	/** Claims up to {@code batch-size} due jobs: locks them (skip locked), marks them PROCESSING and commits. */
+	@Transactional
+	public List<OutboxJob> claimDue() {
+		Instant now = clock.instant();
+		List<OutboxJob> due = jobs.lockDue(now, properties.batchSize());
+		due.forEach(job -> job.claim(now));
+		return jobs.saveAllAndFlush(due);
+	}
+
+	/**
+	 * Settles a claimed job in its own transaction. Ignored (false) when the job is no longer in the state this
+	 * claim left it, e.g. a slow worker whose lock went stale and whose job was recovered and claimed again.
+	 * {@code onExhausted} runs in the same transaction when the attempts run out.
+	 */
+	@Transactional
+	public boolean settle(OutboxJob claimed, JobOutcome outcome, Consumer<OutboxJob> onExhausted) {
+		OutboxJob job = stillClaimed(claimed);
+		if (job == null) {
+			return false;
+		}
+		Instant now = clock.instant();
+		switch (outcome.kind()) {
+			case DONE -> job.markDone(now);
+			case SKIPPED -> job.markSkipped(now);
+			case RETRY -> {
+				Duration delay = backoff.delayFor(job.getAttempts() + 1);
+				if (job.recordFailure(now, outcome.reason(), delay)) {
+					onExhausted.accept(job);
+				}
+			}
+		}
+		jobs.saveAndFlush(job);
+		return true;
+	}
+
+	/** Settles a claimed job as DEAD with a sanitized reason (unknown job type). */
+	@Transactional
+	public boolean settleDead(OutboxJob claimed, String reason) {
+		OutboxJob job = stillClaimed(claimed);
+		if (job == null) {
+			return false;
+		}
+		job.markDead(clock.instant(), reason);
+		jobs.saveAndFlush(job);
+		return true;
+	}
+
+	/**
+	 * Puts PROCESSING jobs whose lock is older than {@code stale-lock-minutes} back to PENDING, flagged doubtful
+	 * (the dead worker may have reached the external system), with attempts unchanged.
+	 *
+	 * @return how many jobs were recovered
+	 */
+	@Transactional
+	public int requeueStale() {
+		Instant now = clock.instant();
+		Instant cutoff = now.minus(Duration.ofMinutes(properties.staleLockMinutes()));
+		List<OutboxJob> stale = jobs.findByStatusAndLockedAtBefore(OutboxStatus.PROCESSING, cutoff);
+		stale.forEach(job -> job.requeueStale(now));
+		jobs.saveAllAndFlush(stale);
+		return stale.size();
+	}
+
+	private OutboxJob stillClaimed(OutboxJob claimed) {
+		return jobs.findById(claimed.getId())
+				.filter(job -> job.getStatus() == OutboxStatus.PROCESSING
+						&& Objects.equals(job.getVersion(), claimed.getVersion()))
+				.orElse(null);
+	}
+}
