@@ -33,6 +33,29 @@ public class LimitsEnforcer {
 		this.clock = clock;
 	}
 
+	/** PENDING + APPROVED usage of the tenant in the current Guayaquil month (what the monthly limits count). */
+	public record Usage(long count, BigDecimal amount) {
+	}
+
+	/** The current calendar month in {@link BillingConstants#ZONE}. */
+	public MonthWindow currentWindow() {
+		return MonthWindow.containing(clock.instant(), BillingConstants.ZONE);
+	}
+
+	/** Usage of the current month, computed with the same rule {@link #check} enforces. */
+	public Usage usage(Long tenantId) {
+		MonthWindow window = currentWindow();
+		return new Usage(countUsed(tenantId, window), amountUsed(tenantId, window));
+	}
+
+	private long countUsed(Long tenantId, MonthWindow window) {
+		return transactions.countInWindow(tenantId, COUNTED, window.from(), window.to());
+	}
+
+	private BigDecimal amountUsed(Long tenantId, MonthWindow window) {
+		return transactions.sumInWindow(tenantId, COUNTED, window.from(), window.to());
+	}
+
 	/** @throws LimitExceededException naming the first limit the new {@code amount} would break */
 	public void check(Long tenantId, BigDecimal amount) {
 		Optional<TenantLimits> found = limits.findByTenantId(tenantId);
@@ -47,9 +70,9 @@ public class LimitsEnforcer {
 		if (l.getMonthlyTransactionCountLimit() == null && l.getMonthlyTransactionAmountLimit() == null) {
 			return;
 		}
-		MonthWindow window = MonthWindow.containing(clock.instant(), BillingConstants.ZONE);
+		MonthWindow window = currentWindow();
 		if (l.getMonthlyTransactionCountLimit() != null) {
-			long count = transactions.countInWindow(tenantId, COUNTED, window.from(), window.to());
+			long count = countUsed(tenantId, window);
 			if (count + 1 > l.getMonthlyTransactionCountLimit()) {
 				throw new LimitExceededException("monthlyTransactionCountLimit",
 						"The monthlyTransactionCountLimit of " + l.getMonthlyTransactionCountLimit()
@@ -57,7 +80,7 @@ public class LimitsEnforcer {
 			}
 		}
 		if (l.getMonthlyTransactionAmountLimit() != null) {
-			BigDecimal sum = transactions.sumInWindow(tenantId, COUNTED, window.from(), window.to());
+			BigDecimal sum = amountUsed(tenantId, window);
 			if (sum.add(amount).compareTo(l.getMonthlyTransactionAmountLimit()) > 0) {
 				throw new LimitExceededException("monthlyTransactionAmountLimit",
 						"The monthlyTransactionAmountLimit of " + l.getMonthlyTransactionAmountLimit()

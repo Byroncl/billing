@@ -21,7 +21,7 @@ All under `/api/v1/merchant/reports`. Common params `from`, `to` (inclusive-excl
 Responses: numbers as JSON numbers with 2 decimals for amounts, no internal ids, nothing about other tenants. 401/403/400 behavior as the rest of the merchant API. Document all four in the Scalar `merchant` group (`@Tag`, `@Operation`, parameter descriptions) and update the docs tests.
 
 ## Tasks
-- [ ] T16 Tenant-scoped reports: ReportsService (summary, timeseries, by-gateway, limits-usage), repository aggregate queries, merchant controller, optional V11 indexes, docs annotations, tests (route: delegated writer session dev-k; trigger: 2+ non-trivial files)
+- [x] T16 Tenant-scoped reports: ReportsService (summary, timeseries, by-gateway, limits-usage), repository aggregate queries, merchant controller, optional V11 indexes, docs annotations, tests (route: delegated writer session dev-k; trigger: 2+ non-trivial files)
 
 ## Acceptance
 - `./mvnw -B test` green in the REAL tree.
@@ -39,7 +39,20 @@ Responses: numbers as JSON numbers with 2 decimals for amounts, no internal ids,
 - odd/tasks/reports.md
 
 ## Progress / evidence
-(pending)
+### T16 (delegated writer dev-k)
+- RED (before any T16 main code): all T16 tests written first; `./mvnw -B test` failed at test-compile with `package com.kodicia.billing.reports.service does not exist`, `reports.domain does not exist`, `cannot find symbol TransactionReportRepository` (ReportRangeTest, ReportsServiceTest, TransactionReportRepositoryTest). Controller/API/docs tests could not run yet (no endpoints).
+- GREEN: `./mvnw -B test` in the real tree: Tests run: 860, Failures: 0, Errors: 0, Skipped: 0, BUILD SUCCESS (809 baseline + 51 new: ReportRangeTest 8, TransactionReportRepositoryTest 6, ReportsServiceTest 17, MerchantReportsApiTest 16, ReportsApiDocsTest 4). Existing LimitsEnforcerTest and ApiDocsTest unchanged and green.
+- Files created: reports/{controller/MerchantReportsController, service/{ReportsService,ReportRange,Granularity,DayOffset}, domain/{Summary,StatusTotal,GatewaySummary,Bucket,LimitsUsage}, dto/{SummaryResponse,StatusTotalResponse,ByGatewayResponse,TimeseriesResponse,LimitsUsageResponse}}; transactions/repository/TransactionReportRepository; db/migration/V11__reports_indexes.sql; tests: transactions/{ReportsTestSupport,TransactionReportRepositoryTest,ReportsServiceTest,MerchantReportsApiTest}, reports/ReportRangeTest, docs/ReportsApiDocsTest. Modified: transactions/service/LimitsEnforcer (added `Usage` record, `usage(tenantId)`, `currentWindow()`; `check` behaviour unchanged, now shares the private count/sum helpers).
+- API (header X-API-Key, scope `transactions:read`, all GET under `/api/v1/merchant/reports`): `from`/`to` ISO-8601 instants, inclusive-exclusive, each missing bound defaults to the matching bound of the current Guayaquil month, 400 ProblemDetail when from >= to, range > 366 days, unparsable instant.
+  - `/summary`: `from,to,pending/approved/declined/failed{count,amount},totalCount,approvedAmount,approvalRate (fraction, 4 decimals, null if approved+declined+failed=0),averageApprovedTicket (2 decimals, null if no approved)`.
+  - `/timeseries?granularity=day|month` (default day, case-insensitive, else 400): `granularity,from,to,buckets[{bucketStart (local ISO date; first of month for month), count, approvedCount, approvedAmount}]`, empty buckets zero-filled, first/last bucket partial (only rows inside [from,to)), more than 366 buckets is 400 (a 366-day range starting mid-day touches 367 days).
+  - `/by-gateway`: `from,to,gateways[{gatewayCode, same figures as summary}]`, ordered by code, only gateways with rows.
+  - `/limits-usage`: `periodStart,periodEnd,maxTransactionAmount,monthlyCount{limit,used,remaining,percentUsed},monthlyAmount{limit,used,remaining,percentUsed}`; limit-derived fields null when unconfigured; remaining clamped at 0; percentUsed 2 decimals, may exceed 100; `used` = PENDING+APPROVED via `LimitsEnforcer.usage` (shared code; a test also proves it agrees with `check`).
+  - 401 without key, 403 without the scope (checked before the other validation). No ids in any response.
+- Bucketing: `TransactionReportRepository.dailyTotals` groups by `floor((extract(epoch from created_at) + offsetSeconds) / 86400)` = local epoch day, offset = constant UTC offset of America/Guayaquil over the range (`DayOffset`, which refuses a zone whose offset changes inside the range); month granularity rolls the (at most 366) daily aggregate rows up in Java. Zero-fill and ratios are Java over aggregate rows only. Money: SUM in SQL, BigDecimal scale 2. Tests assert 1 JDBC statement per report and 0 entity loads (Hibernate Statistics).
+- PostgreSQL assumption (NOT run; only H2 available): `EXTRACT(EPOCH FROM timestamptz)` returns the UTC epoch as numeric/double, `floor(x / 86400)` is valid, and the offset is inlined as a numeric literal (a bind parameter repeated in SELECT and GROUP BY fails on PostgreSQL). Hibernate 7 renders `extract(epoch ...)`/`floor` portably; verified only on H2 in PostgreSQL mode.
+- V11 indexes (valid on H2 and PostgreSQL): `(tenant_id, status, created_at)` for summary, timeseries and limits-usage (status IN); `(tenant_id, tenant_gateway_id, created_at)` for by-gateway.
+- Deviations/notes: tenant filter is mandatory in the repository for now (the `:tenantId is null` trick breaks on PostgreSQL parameter typing); the R2 admin variant should add its own query or make the filter dynamic. Report integration tests live in the `transactions` test package because `TransactionsTestSupport` is package-private. `percentUsed` and `approvalRate` formats are my choice (spec silent): percentage with 2 decimals, fraction with 4. No new API-key scope: existing `transactions:read` used per spec.
 
 ## Next step
 Phase R2 (admin reports across tenants, plus platform totals and active/blocked tenant counts) after platform-staff authentication; then the front.
