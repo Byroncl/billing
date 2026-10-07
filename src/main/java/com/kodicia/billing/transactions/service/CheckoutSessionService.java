@@ -23,9 +23,11 @@ public class CheckoutSessionService {
 	private final MetadataValidator metadataValidator;
 	private final CheckoutTokens tokens;
 	private final Clock clock;
+	private final TenantLimitLock tenantLock;
 
 	public CheckoutSessionService(CheckoutSessionRepository sessions, GatewayResolver gateways, LimitsEnforcer limits,
-			MetadataValidator metadataValidator, CheckoutTokens tokens, Clock clock) {
+			MetadataValidator metadataValidator, CheckoutTokens tokens, Clock clock, TenantLimitLock tenantLock) {
+		this.tenantLock = tenantLock;
 		this.sessions = sessions;
 		this.gateways = gateways;
 		this.limits = limits;
@@ -54,12 +56,15 @@ public class CheckoutSessionService {
 	@Transactional
 	public Created create(Long tenantId, String externalId, BigDecimal amount, String description,
 			String gatewayCode, Map<String, Object> metadata, int expiresInSeconds) {
+		// First statement of the transaction: serializes the limit check with every other creation or payment.
+		tenantLock.acquire(tenantId);
 		metadataValidator.validate(metadata);
 		TenantGateway gateway = gateways.resolveUsable(tenantId, gatewayCode);
 		BigDecimal normalized = amount.setScale(2, RoundingMode.UNNECESSARY);
 		limits.check(tenantId, normalized);
 		CheckoutTokens.GeneratedToken token = tokens.generate();
-		Instant now = clock.instant();
+		// Microsecond precision, as stored: the creation response then equals what is read back (idempotent replays).
+		Instant now = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
 		CheckoutSession saved = sessions.save(CheckoutSession.create(tenantId, gateway.getId(), externalId,
 				normalized, description, metadata, token.hash(), now.plus(Duration.ofSeconds(expiresInSeconds)), now));
 		return new Created(saved, gateway, token.token());

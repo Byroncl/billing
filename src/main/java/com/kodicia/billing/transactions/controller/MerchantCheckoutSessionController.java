@@ -1,6 +1,11 @@
 package com.kodicia.billing.transactions.controller;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.headers.Header;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
 import com.kodicia.billing.apikeys.domain.ApiKeyScope;
@@ -9,6 +14,8 @@ import com.kodicia.billing.transactions.dto.CheckoutSessionResponse;
 import com.kodicia.billing.transactions.dto.CreateCheckoutSessionRequest;
 import com.kodicia.billing.transactions.dto.CreatedCheckoutSessionResponse;
 import com.kodicia.billing.transactions.service.CheckoutSessionService;
+import com.kodicia.billing.transactions.service.IdempotencyKeys;
+import com.kodicia.billing.transactions.service.IdempotentCheckoutSessions;
 import com.kodicia.billing.transactions.usecase.CreateCheckoutSession;
 import com.kodicia.billing.transactions.usecase.GetCheckoutSession;
 import jakarta.validation.Valid;
@@ -20,6 +27,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -41,13 +49,33 @@ public class MerchantCheckoutSessionController {
 	}
 
 	@PostMapping
-	@Operation(summary = "Create a checkout session")
-	public ResponseEntity<CreatedCheckoutSessionResponse> create(@Valid @RequestBody CreateCheckoutSessionRequest request) {
+	@Operation(summary = "Create a checkout session",
+			description = "Send an optional `Idempotency-Key` header to make the call safe to retry.")
+	@ApiResponse(responseCode = "201", description = "Session created (or, with `Idempotent-Replayed: true`, the original response replayed).",
+			headers = @Header(name = IdempotencyKeys.REPLAYED_HEADER, description = "`true` when this is a replay of an earlier request with the same `Idempotency-Key`; absent on the first response.",
+					schema = @Schema(type = "string", allowableValues = "true")),
+			content = @Content(mediaType = "application/json", schema = @Schema(implementation = CreatedCheckoutSessionResponse.class)))
+	public ResponseEntity<CreatedCheckoutSessionResponse> create(@Valid @RequestBody CreateCheckoutSessionRequest request,
+			@Parameter(description = "Optional. Makes the call safe to retry: the same key with the same body within 24 hours "
+					+ "returns the ORIGINAL response (same status and the original `token`) with the response header "
+					+ "`Idempotent-Replayed: true`; the same key with a different body is 422; the same key while the first "
+					+ "request is still being processed is 409 (retry shortly). Keys are scoped to your tenant. "
+					+ "1 to 128 characters of letters, digits, `_` or `-`.",
+					schema = @Schema(type = "string", minLength = 1, maxLength = 128, pattern = "^[A-Za-z0-9_-]{1,128}$",
+							example = "order-1042-attempt-1")) @RequestHeader(name = IdempotencyKeys.HEADER,
+									required = false) String idempotencyKey) {
 		Long tenantId = MerchantContext.requireScope(ApiKeyScope.TRANSACTIONS_CREATE).tenantId();
-		CheckoutSessionService.Created created = createCheckoutSession.execute(tenantId, request);
+		IdempotentCheckoutSessions.Result result = createCheckoutSession.execute(tenantId, request, idempotencyKey);
+		CheckoutSessionService.Created created = result.created();
 		CreatedCheckoutSessionResponse body = CreatedCheckoutSessionResponse.from(created.session(),
 				created.gateway().getGateway().getCode(), created.token());
-		return ResponseEntity.created(URI.create("/api/v1/merchant/checkout-sessions/" + body.publicId())).body(body);
+		ResponseEntity.BodyBuilder response = ResponseEntity
+				.created(URI.create("/api/v1/merchant/checkout-sessions/" + body.publicId()));
+		if (result.replayed()) {
+			response.header(IdempotencyKeys.REPLAYED_HEADER, "true");
+			body = body.asOriginal();
+		}
+		return response.body(body);
 	}
 
 	@GetMapping("/{publicId}")

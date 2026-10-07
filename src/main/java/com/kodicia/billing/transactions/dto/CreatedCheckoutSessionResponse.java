@@ -20,6 +20,12 @@ public record CreatedCheckoutSessionResponse(UUID publicId, String externalId, B
 				s.getExpiresAt(), token, s.getCreatedAt());
 	}
 
+	/** The response as it was sent at creation: a session is always OPEN then, whatever became of it since. */
+	public CreatedCheckoutSessionResponse asOriginal() {
+		return new CreatedCheckoutSessionResponse(publicId, externalId, amount, currency, description, gatewayCode,
+				"OPEN", metadata, expiresAt, token, createdAt);
+	}
+
 	/** Never print the token. */
 	@Override
 	public String toString() {

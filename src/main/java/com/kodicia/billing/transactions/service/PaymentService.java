@@ -35,10 +35,12 @@ public class PaymentService {
 	private final Clock clock;
 	private final OutboxService outbox;
 	private final WebhookEnqueuer webhooks;
+	private final TenantLimitLock tenantLock;
 
 	public PaymentService(CheckoutSessionRepository sessions, TransactionRepository transactions,
 			GatewayResolver gateways, LimitsEnforcer limits, Clock clock, OutboxService outbox,
-			WebhookEnqueuer webhooks) {
+			WebhookEnqueuer webhooks, TenantLimitLock tenantLock) {
+		this.tenantLock = tenantLock;
 		this.webhooks = webhooks;
 		this.sessions = sessions;
 		this.transactions = transactions;
@@ -64,6 +66,9 @@ public class PaymentService {
 	 */
 	@Transactional
 	public Opened open(Long sessionId) {
+		// Tenant lock first (the tenant id is read as a plain value so the session entity is not loaded yet): the
+		// session is read only after the lock, so a payment that waited sees the state the previous one committed.
+		tenantLock.acquire(sessions.findTenantIdById(sessionId).orElseThrow(CheckoutSessionGoneException::new));
 		CheckoutSession session = sessions.findById(sessionId).orElseThrow(CheckoutSessionGoneException::new);
 		if (!session.isOpenAt(clock.instant())) {
 			throw new CheckoutSessionGoneException();

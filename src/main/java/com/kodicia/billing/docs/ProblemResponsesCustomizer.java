@@ -59,9 +59,20 @@ class ProblemResponsesCustomizer implements OpenApiCustomizer {
 				if (byId) {
 					codes.put("404", "Not found for this tenant.");
 				}
+				if (hasIdempotencyKey(op)) {
+					codes.put("400", "Invalid request or malformed Idempotency-Key header.");
+				}
 				if (write) {
-					codes.put("409", "No active gateway available for the tenant.");
-					codes.put("422", "A tenant limit was exceeded.");
+					if (hasIdempotencyKey(op)) {
+						codes.put("409", "No active gateway available for the tenant, or a request with the same "
+								+ "Idempotency-Key is still being processed (retry shortly).");
+						codes.put("422", "A tenant limit was exceeded, or the Idempotency-Key was already used with a "
+								+ "different request body.");
+					}
+					else {
+						codes.put("409", "No active gateway available for the tenant.");
+						codes.put("422", "A tenant limit was exceeded.");
+					}
 				}
 			}
 			case "widget" -> {
@@ -93,6 +104,11 @@ class ProblemResponsesCustomizer implements OpenApiCustomizer {
 			}
 		}
 		return codes;
+	}
+
+	private static boolean hasIdempotencyKey(Operation op) {
+		return op.getParameters() != null && op.getParameters().stream()
+				.anyMatch(p -> "header".equals(p.getIn()) && "Idempotency-Key".equals(p.getName()));
 	}
 
 	private void add(Operation op, String code, String description) {

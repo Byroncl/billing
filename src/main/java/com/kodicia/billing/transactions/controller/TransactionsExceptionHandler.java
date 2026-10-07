@@ -3,9 +3,13 @@ package com.kodicia.billing.transactions.controller;
 import com.kodicia.billing.transactions.domain.CheckoutSessionGoneException;
 import com.kodicia.billing.transactions.domain.CheckoutSessionNotFoundException;
 import com.kodicia.billing.transactions.domain.GatewayUnavailableException;
+import com.kodicia.billing.transactions.domain.IdempotencyKeyInProgressException;
+import com.kodicia.billing.transactions.domain.IdempotencyKeyReusedException;
+import com.kodicia.billing.transactions.domain.InvalidIdempotencyKeyException;
 import com.kodicia.billing.transactions.domain.InvalidMetadataException;
 import com.kodicia.billing.transactions.domain.LimitExceededException;
 import com.kodicia.billing.transactions.domain.TransactionNotFoundException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -35,8 +39,25 @@ public class TransactionsExceptionHandler {
 		return ProblemDetail.forStatusAndDetail(HttpStatus.GONE, ex.getMessage());
 	}
 
-	@ExceptionHandler(InvalidMetadataException.class)
-	ProblemDetail handleInvalidMetadata(InvalidMetadataException ex) {
+	@ExceptionHandler(IdempotencyKeyInProgressException.class)
+	ProblemDetail handleIdempotencyInProgress(IdempotencyKeyInProgressException ex) {
+		return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
+	}
+
+	/** The tenant lock could not be taken within its bounded wait: nothing was written, the request can be retried. */
+	@ExceptionHandler(PessimisticLockingFailureException.class)
+	ProblemDetail handleTenantBusy(PessimisticLockingFailureException ex) {
+		return ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE,
+				"The account is busy with another request, retry shortly");
+	}
+
+	@ExceptionHandler(IdempotencyKeyReusedException.class)
+	ProblemDetail handleIdempotencyReused(IdempotencyKeyReusedException ex) {
+		return ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_ENTITY, ex.getMessage());
+	}
+
+	@ExceptionHandler({ InvalidMetadataException.class, InvalidIdempotencyKeyException.class })
+	ProblemDetail handleInvalidMetadata(RuntimeException ex) {
 		return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, ex.getMessage());
 	}
 }
