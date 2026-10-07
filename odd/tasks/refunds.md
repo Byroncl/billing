@@ -1,0 +1,52 @@
+# Feature: refunds
+
+Locator: `odd/tasks/refunds.md` · Engram topic: `odd/refunds/tasks` (mirror pending: Engram saves fail from the writer sessions)
+
+## Objective
+Let a tenant reverse or refund an approved payment through the provider, with a full audit trail, without adding a status to the transaction. Requested direction from the user: "transacciones, reembolsos y demas" and per-provider capabilities. DRAFT SPEC: it is implemented only after T30, T32 and the user's live Payphone test (see Preconditions).
+
+## Preconditions (do not start before these)
+- T30 (history, `odd/tasks/transaction-history.md`) and T32 (capabilities, `odd/tasks/gateway-capabilities.md`) done and committed.
+- The user has run the opt-in live Payphone smoke test and reported the result. The writer must NOT call the real Payphone.
+- Product decisions with defaults, to be confirmed with the user when this task is released: (a) a COMPLETED refund subtracts its amount from the tenant's monthly AMOUNT usage but does not give back the monthly COUNT; (b) only the tenant's API key (scope `refunds:create`) and platform staff may request refunds, never the widget.
+
+## Verified provider facts (Payphone, official docs 2026-10-07; re-verify before implementing)
+- `API Reverse` (https://docs.payphone.app/api-reverse): `POST https://pay.payphonetodoesposible.com/api/Reverse` (body `{id}`: Payphone's transaction id) or `POST .../api/Reverse/Client` (body `{clientId}`: the merchant's client transaction id, for us the short `gateway_client_ref`); bearer token must be the SAME token that created the transaction; success answer is the boolean `true`, failures `{message, errorCode}` (example 20: invalid identifier). Time window: "el reverso solo puede ser solicitado el mismo dia de la transaccion, hasta las 20:00 horas EC". Partial reversals are NOT mentioned (treat as unsupported until proven). Refunds after the window are not offered by this API (outside our system: manual in the provider portal).
+- `API Cancel` (https://docs.payphone.app/cancelar-solicitud) applies only to API Sale requests (first 5 minutes), NOT to payment links: not part of this task.
+- Therefore the generic concept is a REVERSAL capability with parameters (`partial`, `sameDayOnly`, `cutoffLocalTime`, `zone`) declared by the adapter (T32); other providers may allow partial refunds later.
+
+## Design
+- Domain: `refunds` table: `id` identity PK, `public_id` UUID unique, `transaction_id` FK, `amount` NUMERIC(12,2) > 0, `status` (`REQUESTED`, `PROCESSING`, `COMPLETED`, `FAILED`), `reason_code` (enum chosen by the requester: `CUSTOMER_REQUEST`, `DUPLICATE`, `FRAUD`, `OTHER`; no free text from requesters in v1), `failure_code` (fixed enum: `NOT_SUPPORTED`, `WINDOW_CLOSED`, `PROVIDER_REJECTED`, `PROVIDER_UNREACHABLE`, `ATTEMPTS_EXHAUSTED`), `requested_by_kind` (`API_KEY`/`PLATFORM_USER`) and `requested_by_id`, optional idempotency key per requester (reuse the T26 semantics: unique per API key), `created_at`, `updated_at`, `version`. `transactions` gets `refunded_amount` NUMERIC(12,2) NOT NULL DEFAULT 0 maintained in the same DB transaction as the refund's completion; invariant `0 <= refunded_amount <= amount`, enforced by a CHECK and by a per-transaction pessimistic lock (same lock-timeout 503 pattern as the tenant lock) so concurrent refunds cannot exceed the amount.
+- The transaction status does NOT change (it stays `APPROVED`); responses expose `refundedAmount` and `refundableAmount`. Refund history uses the T30 `transaction_events` table with new event types (`REFUND_REQUESTED`, `REFUND_COMPLETED`, `REFUND_FAILED`) and fixed reason codes, status columns equal to the unchanged transaction status.
+- Port: `default ReversalResult reverse(ReversalRequest)` on `PaymentGatewayAdapter`, only callable when the effective capabilities of the tenant gateway include `REVERSAL` (central guard from T32). For `partial` amounts the service refuses before calling the provider unless the capability says `partial: true`; for `sameDayOnly` it computes the cutoff in the capability's zone and refuses with `WINDOW_CLOSED` (409 ProblemDetail, no provider call) when late. Payphone implements it with `/api/Reverse/Client` using the stored short ref and the tenant's decrypted token, outside any DB transaction; 429/5xx/timeouts are transient.
+- Async execution through the outbox (job type `REFUND`): the API call records `REQUESTED`, enqueues the job in the same DB transaction and answers 202 with the refund resource; the worker moves it to `PROCESSING`, calls the provider, and settles `COMPLETED`/`FAILED`. Retries with backoff until the cutoff; after the cutoff or attempts exhausted -> `FAILED` with the right code. Results applied only from non-final states, once, with the webhook enqueued in the same DB transaction.
+- Webhooks: `refund.completed` and `refund.failed` (payload: refund publicId, transaction publicId, amount, currency, status, failureCode; never internal ids or secrets).
+- Limits: apply default (a) above through the single "usage" computation used by `LimitsEnforcer` and the reports (`limits-usage`, `limits-alerts`, summaries show refunded amounts as a separate additive field, existing fields unchanged).
+- API: merchant (`API key`, new scopes `refunds:create` and `refunds:read`): `POST /api/v1/merchant/transactions/{publicId}/refunds` (body `amount` optional = full remaining, `reasonCode`; header `Idempotency-Key`), `GET /api/v1/merchant/transactions/{publicId}/refunds`, `GET /api/v1/merchant/refunds/{publicId}`. Admin (platform token): `GET /api/v1/admin/refunds` (filters tenant, status, dates; constant statement count) and `GET /api/v1/admin/refunds/{publicId}`; platform staff may also create a refund for a tenant (`POST /api/v1/admin/transactions/{publicId}/refunds`) with `requested_by_kind=PLATFORM_USER`. Tenant isolation everywhere; no payment URLs, tokens or provider raw bodies in any response or event.
+- Errors (ProblemDetail, fixed texts): 404 unknown/other tenant; 409 transaction not APPROVED, window closed, amount exceeds refundable, capability missing, duplicate in-flight refund for the same amount with the same idempotency key replays instead; 422 invalid amount (scale 2, positive).
+- Docs, Scalar and docs tests updated; HANDOFF updated.
+
+## Tasks
+- [ ] T33 Refunds/reversals: migration, refund entity and events, per-transaction locking, `REFUND` job, port method + Payphone adapter via a fake server, capability guard use, API (merchant and admin), webhooks, limits integration, docs, tests (route: delegated writer session dev-k; trigger: 2+ non-trivial files; DO NOT START until the preconditions are met)
+
+## Acceptance
+- Default suite and postgres group green; no real Payphone call anywhere; no secrets in logs/events/payloads/responses.
+- Tests prove: only APPROVED transactions; amounts never exceed refundable even under many concurrent requests (H2 and PostgreSQL); window cutoff computed in `America/Guayaquil` with a controllable Clock (19:59:59 allowed, 20:00:00 refused, next day refused); partial refused when not declared; capability missing/disabled by the tenant refuses; exact provider request (path, token, body) against the fake server; transient failures retried, permanent ones final; events, webhooks (once), idempotent replay per API key; transaction status unchanged; reports/limits math for refunded amounts; tenant isolation; scopes; docs.
+
+## Allowed edit surfaces
+- src/main/java/com/kodicia/billing/transactions/**
+- src/main/java/com/kodicia/billing/apikeys/** (new scopes only)
+- src/main/java/com/kodicia/billing/reports/**
+- src/main/java/com/kodicia/billing/outbox/**
+- src/main/java/com/kodicia/billing/docs/**
+- src/main/java/com/kodicia/billing/shared/GlobalExceptionHandler.java
+- the next free migration under src/main/resources/db/migration/
+- src/test/java/com/kodicia/billing/**
+- odd/HANDOFF.md
+- odd/tasks/refunds.md
+
+## Progress / evidence
+(pending)
+
+## Next step
+Widget, dashboard front.

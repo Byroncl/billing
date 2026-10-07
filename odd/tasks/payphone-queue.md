@@ -12,6 +12,10 @@ Respect Payphone's own rate limits without failing customers: when too many paym
 - The link form is valid 10 minutes after being opened (not related to our queue).
 - Payphone's external notification (`NotificacionPago`, only fires on approvals, needs a public HTTPS URL configured in the Payphone account) would remove most GET polling. Out of scope here; listed as follow-up T29 because it is the real fix for the GET budget at scale.
 
+## Dependencies (updated 2026-10-07, order approved by the user: T31, T30, T28, T29)
+- T31 (`odd/tasks/gateway-decoupling.md`) first: the budgets below must come from the adapter through `PaymentGatewayAdapter.rateLimits()` (`GatewayRateLimits`), NOT from Payphone-specific classes read by shared code; the queue/limiter code lives in shared transactions code and works for any adapter that declares limits (0 = unlimited keeps today's behavior).
+- T30 (`odd/tasks/transaction-history.md`) second: the queue uses the `QUEUED` status and writes the `LINK_QUEUED` / `LINK_CREATED` / `LINK_FAILED` events through the single recorder; "in-flight" states count for limits.
+
 ## Constraints
 - Same conventions. JDK via `export JAVA_HOME=$(echo ~/.local/jdk/jdk-21*)`, `./mvnw -B test` and the postgres group. Real RED first. Artifacts in English. Do not commit. Never open or print the user's real `.env`, never call the real Payphone, do not run the live smoke test. Do not touch containers.
 - No Redis, no new infrastructure, no WebSocket. State lives in PostgreSQL (the source of truth, safe across several app instances through row locks), updates reach the widget through the existing polling of `GET /api/v1/checkout/session/result`.
