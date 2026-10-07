@@ -3,6 +3,7 @@ package com.kodicia.billing.gateways.controller;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
+import com.kodicia.billing.gateways.domain.TenantGateway;
 import com.kodicia.billing.gateways.dto.CreateTenantGatewayRequest;
 import com.kodicia.billing.gateways.dto.GatewayPageRequests;
 import com.kodicia.billing.gateways.dto.ReplaceCredentialsRequest;
@@ -53,11 +54,17 @@ public class TenantGatewayController {
 	}
 
 	@PostMapping
-	@Operation(summary = "Configure a gateway for a tenant")
+	@Operation(summary = "Configure a gateway for a tenant", description = "Enables a catalog gateway for the tenant with its "
+			+ "write-only `credentials`. `disabledCapabilities` is optional: capabilities to switch OFF for this tenant (a tenant "
+			+ "can only restrict what the adapter supports, never add). The response carries `effectiveCapabilities`, the "
+			+ "gateway's capability document minus the disabled ones.")
 	public ResponseEntity<TenantGatewayResponse> create(@PathVariable UUID tenantPublicId,
 			@Valid @RequestBody CreateTenantGatewayRequest request) {
-		TenantGatewayResponse body = TenantGatewayResponse.from(tenantPublicId,
-				createTenantGateway.execute(tenantPublicId, request.gatewayPublicId(), request.credentials()));
+		TenantGateway created = request.disabledCapabilities() == null
+				? createTenantGateway.execute(tenantPublicId, request.gatewayPublicId(), request.credentials())
+				: createTenantGateway.execute(tenantPublicId, request.gatewayPublicId(), request.credentials(),
+						request.disabledCapabilities());
+		TenantGatewayResponse body = TenantGatewayResponse.from(tenantPublicId, created);
 		return ResponseEntity
 				.created(URI.create("/api/v1/tenants/" + tenantPublicId + "/gateways/" + body.publicId()))
 				.body(body);
@@ -83,11 +90,17 @@ public class TenantGatewayController {
 	}
 
 	@PatchMapping("/{publicId}")
-	@Operation(summary = "Replace a tenant gateway's credentials")
+	@Operation(summary = "Update a tenant gateway", description = "Replaces the write-only `credentials`, sets the "
+			+ "tenant's `disabledCapabilities`, or both (at least one is required). `disabledCapabilities` is the COMPLETE new "
+			+ "set of capabilities switched off for the tenant (an empty array removes every restriction); each name must be "
+			+ "supported by the gateway's adapter, otherwise 400. The response shows the resulting `effectiveCapabilities`.")
 	public TenantGatewayResponse replaceCredentials(@PathVariable UUID tenantPublicId, @PathVariable UUID publicId,
 			@Valid @RequestBody ReplaceCredentialsRequest request) {
-		return TenantGatewayResponse.from(tenantPublicId,
-				replaceCredentials.execute(tenantPublicId, publicId, request.credentials()));
+		TenantGateway updated = request.disabledCapabilities() == null
+				? replaceCredentials.execute(tenantPublicId, publicId, request.credentials())
+				: replaceCredentials.execute(tenantPublicId, publicId, request.credentials(),
+						request.disabledCapabilities());
+		return TenantGatewayResponse.from(tenantPublicId, updated);
 	}
 
 	@PostMapping("/{publicId}/enable")

@@ -1,5 +1,7 @@
 package com.kodicia.billing.transactions.adapter;
 
+import com.kodicia.billing.gateways.domain.Capability;
+import com.kodicia.billing.gateways.domain.GatewayCapabilities;
 import java.time.Duration;
 import java.util.Optional;
 
@@ -53,11 +55,38 @@ public interface PaymentGatewayAdapter {
 	}
 
 	/**
+	 * What this provider can do: the SOURCE OF TRUTH of the capability document that is mirrored into the catalog at
+	 * startup, offered to merchants and checked by the {@code CapabilityGuard}. Declare only what the code really
+	 * implements. The default is derived from {@link #flow()} ({@link GatewayFlow#SERVER_CHARGE} to DIRECT_CHARGE,
+	 * {@link GatewayFlow#LINK} to LINK_PAYMENT) plus STATUS_QUERY when this adapter overrides {@link #queryStatus}, in
+	 * USD with no amount limits; override it to declare more (limits, bank catalog, reversal, other currencies, ...).
+	 */
+	default GatewayCapabilities capabilities() {
+		GatewayCapabilities.Builder builder = GatewayCapabilities.builder().currencies("USD")
+				.support(flow() == GatewayFlow.LINK ? Capability.LINK_PAYMENT : Capability.DIRECT_CHARGE);
+		if (overridesQueryStatus()) {
+			builder.support(Capability.STATUS_QUERY);
+		}
+		return builder.build();
+	}
+
+	private boolean overridesQueryStatus() {
+		try {
+			return getClass().getMethod("queryStatus", ChargeQuery.class).getDeclaringClass() != PaymentGatewayAdapter.class;
+		}
+		catch (NoSuchMethodException e) {
+			return false;
+		}
+	}
+
+	/**
 	 * The limits of this provider's API, read by the shared code (today only the on-demand check interval is applied;
-	 * the per-minute counters are declared for the rate-limit queue). Unlimited with a 3 s interval by default.
+	 * the per-minute counters are declared for the rate-limit queue). DERIVED from {@link #capabilities()}
+	 * (LINK_PAYMENT {@code linksPerMinute}, STATUS_QUERY {@code maxPerMinute}; 0 = unlimited) with the default 3 s
+	 * on-demand interval, which is not part of the document: override this method to change the interval.
 	 */
 	default GatewayRateLimits rateLimits() {
-		return GatewayRateLimits.UNLIMITED;
+		return GatewayRateLimits.from(capabilities(), GatewayRateLimits.DEFAULT_ON_DEMAND_INTERVAL);
 	}
 
 	/** How long a link created by {@link #initiate} stays valid (LINK adapters only). */

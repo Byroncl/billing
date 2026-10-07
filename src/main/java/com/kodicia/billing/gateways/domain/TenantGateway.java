@@ -11,7 +11,15 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 /** A catalog gateway enabled for one tenant, with that tenant's encrypted credentials. */
 @Entity
@@ -41,6 +49,14 @@ public class TenantGateway {
 
 	@Column(name = "is_enabled", nullable = false)
 	private boolean enabled;
+
+	/**
+	 * Names of {@link Capability} values this tenant switched OFF for the gateway (a tenant can only restrict, never
+	 * add); stored as a JSON array in vocabulary order, null when nothing is disabled.
+	 */
+	@JdbcTypeCode(SqlTypes.JSON)
+	@Column(name = "disabled_capabilities")
+	private List<String> disabledCapabilities;
 
 	@Column(name = "created_at", nullable = false, updatable = false)
 	private Instant createdAt;
@@ -94,6 +110,42 @@ public class TenantGateway {
 
 	private void touch() {
 		this.updatedAt = Instant.now();
+	}
+
+	/** The capabilities this tenant disabled; names that are no longer in the vocabulary are ignored. */
+	public Set<Capability> disabledCapabilities() {
+		Set<Capability> result = EnumSet.noneOf(Capability.class);
+		if (disabledCapabilities != null) {
+			for (String name : disabledCapabilities) {
+				try {
+					result.add(Capability.valueOf(name));
+				}
+				catch (IllegalArgumentException e) {
+					// A retired name restricts nothing.
+				}
+			}
+		}
+		return result;
+	}
+
+	/** Replaces the whole restriction set; returns true only when it changed (no-op leaves updatedAt untouched). */
+	public boolean replaceDisabledCapabilities(Collection<Capability> capabilities) {
+		Set<Capability> wanted = EnumSet.noneOf(Capability.class);
+		wanted.addAll(capabilities);
+		if (wanted.equals(disabledCapabilities())) {
+			return false;
+		}
+		this.disabledCapabilities = wanted.isEmpty() ? null : new ArrayList<>(wanted.stream().map(Capability::name).toList());
+		touch();
+		return true;
+	}
+
+	/**
+	 * What this tenant effectively has on the gateway: the mirrored document minus the disabled capabilities; empty
+	 * when the gateway has no document (no adapter), so nothing is ever claimed for it.
+	 */
+	public Optional<GatewayCapabilities> effectiveCapabilities() {
+		return gateway.capabilities().map(document -> document.without(disabledCapabilities()));
 	}
 
 	public Long getId() {

@@ -1,5 +1,6 @@
 package com.kodicia.billing.transactions.controller;
 
+import com.kodicia.billing.transactions.domain.CapabilityUnavailableException;
 import com.kodicia.billing.transactions.domain.CheckoutSessionGoneException;
 import com.kodicia.billing.transactions.domain.CheckoutSessionNotFoundException;
 import com.kodicia.billing.transactions.domain.GatewayUnavailableException;
@@ -35,6 +36,15 @@ public class TransactionsExceptionHandler {
 
 	@ExceptionHandler(LimitExceededException.class)
 	ProblemDetail handleLimitExceeded(LimitExceededException ex) {
+		return ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_ENTITY, ex.getMessage());
+	}
+
+	/**
+	 * An optional gateway feature the gateway does not support or the tenant disabled (see {@code CapabilityGuard}):
+	 * 422 with ONE fixed sentence that names neither the provider nor the capability.
+	 */
+	@ExceptionHandler(CapabilityUnavailableException.class)
+	ProblemDetail handleCapabilityUnavailable(CapabilityUnavailableException ex) {
 		return ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_ENTITY, ex.getMessage());
 	}
 

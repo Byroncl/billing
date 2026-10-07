@@ -4,7 +4,9 @@ import com.kodicia.billing.gateways.domain.DuplicateGatewayCodeException;
 import com.kodicia.billing.gateways.domain.GatewayAlreadyEnabledException;
 import com.kodicia.billing.gateways.domain.GatewayInactiveException;
 import com.kodicia.billing.gateways.domain.GatewayNotFoundException;
+import com.kodicia.billing.gateways.domain.InvalidDisabledCapabilitiesException;
 import com.kodicia.billing.gateways.domain.InvalidGatewayCredentialsException;
+import com.kodicia.billing.gateways.domain.ReadOnlyCapabilitiesException;
 import com.kodicia.billing.gateways.domain.TenantGatewayNotFoundException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -18,6 +20,12 @@ public class GatewaysExceptionHandler {
 	@ExceptionHandler({ GatewayNotFoundException.class, TenantGatewayNotFoundException.class })
 	ProblemDetail handleNotFound(RuntimeException ex) {
 		return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, ex.getMessage());
+	}
+
+	/** Fixed sentences only: neither exception ever echoes the request. */
+	@ExceptionHandler({ InvalidDisabledCapabilitiesException.class, ReadOnlyCapabilitiesException.class })
+	ProblemDetail handleInvalidCapabilities(RuntimeException ex) {
+		return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, ex.getMessage());
 	}
 
 	@ExceptionHandler(InvalidGatewayCredentialsException.class)

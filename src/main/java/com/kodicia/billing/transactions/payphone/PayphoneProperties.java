@@ -27,6 +27,9 @@ public record PayphoneProperties(
 		@DefaultValue("25") Integer linksPerMinute,
 		@DefaultValue("25") Integer statusPerMinute) {
 
+	/** Payphone accepts links valid for 1 to 24 hours. */
+	static final int MIN_LINK_TTL_HOURS = 1;
+	static final int MAX_LINK_TTL_HOURS = 24;
 	static final int DEFAULT_PER_MINUTE = 25;
 	static final String DEFAULT_BASE_URL = "https://pay.payphonetodoesposible.com";
 	static final List<String> DEFAULT_LINK_HOSTS = List.of("payp.page.link", "pay.payphonetodoesposible.com",
@@ -51,7 +54,7 @@ public record PayphoneProperties(
 		linkTtlHours = linkTtlHours == null ? 1 : linkTtlHours;
 		onDemandInterval = onDemandInterval == null ? Duration.ofSeconds(3) : onDemandInterval;
 		linkHosts = linkHosts == null || linkHosts.isEmpty() ? DEFAULT_LINK_HOSTS : List.copyOf(linkHosts);
-		if (linkTtlHours < 1 || linkTtlHours > 24) {
+		if (linkTtlHours < MIN_LINK_TTL_HOURS || linkTtlHours > MAX_LINK_TTL_HOURS) {
 			throw new IllegalArgumentException("kodicia.gateways.payphone.link-ttl-hours must be between 1 and 24");
 		}
 		if (onDemandInterval.isNegative()) {

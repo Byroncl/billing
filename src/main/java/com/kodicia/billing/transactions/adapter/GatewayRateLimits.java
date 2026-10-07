@@ -1,5 +1,7 @@
 package com.kodicia.billing.transactions.adapter;
 
+import com.kodicia.billing.gateways.domain.Capability;
+import com.kodicia.billing.gateways.domain.GatewayCapabilities;
 import java.time.Duration;
 
 /**
@@ -16,6 +18,15 @@ public record GatewayRateLimits(int linksPerMinute, int statusQueriesPerMinute, 
 
 	/** No per-minute counters and the default on-demand interval: what an adapter that declares nothing gets. */
 	public static final GatewayRateLimits UNLIMITED = new GatewayRateLimits(0, 0, DEFAULT_ON_DEMAND_INTERVAL);
+
+	/**
+	 * The limits a capability document declares: {@code linksPerMinute} of LINK_PAYMENT and {@code maxPerMinute} of
+	 * STATUS_QUERY (0 when absent = unlimited), with the given on-demand interval (null = the default one).
+	 */
+	public static GatewayRateLimits from(GatewayCapabilities capabilities, Duration onDemandCheckInterval) {
+		return new GatewayRateLimits(capabilities.intParameter(Capability.LINK_PAYMENT, "linksPerMinute").orElse(0),
+				capabilities.intParameter(Capability.STATUS_QUERY, "maxPerMinute").orElse(0), onDemandCheckInterval);
+	}
 
 	public GatewayRateLimits {
 		if (linksPerMinute < 0 || statusQueriesPerMinute < 0) {

@@ -1,5 +1,7 @@
 package com.kodicia.billing.transactions.adapter;
 
+import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -22,5 +24,10 @@ public class PaymentGatewayRegistry {
 
 	public Optional<PaymentGatewayAdapter> find(String code) {
 		return Optional.ofNullable(byCode.get(code));
+	}
+
+	/** Every registered adapter, ordered by code. */
+	public Collection<PaymentGatewayAdapter> adapters() {
+		return byCode.values().stream().sorted(Comparator.comparing(PaymentGatewayAdapter::code)).toList();
 	}
 }

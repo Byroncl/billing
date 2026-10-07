@@ -8,7 +8,11 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 import java.time.Instant;
+import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 /** Platform-wide catalog entry of a payment gateway managed by Kodicia. */
 @Entity
@@ -36,6 +40,18 @@ public class Gateway {
 
 	@Column(name = "is_active", nullable = false)
 	private boolean active;
+
+	/**
+	 * MIRROR of the adapter's capability document (see {@link GatewayCapabilities#toDocument()}), written by the
+	 * startup sync and never through the API; null when no adapter exists for this gateway ("unknown").
+	 */
+	@JdbcTypeCode(SqlTypes.JSON)
+	@Column(name = "capabilities")
+	private Map<String, Object> capabilities;
+
+	/** When the mirror was last written by the sync; null while it was never written. */
+	@Column(name = "capabilities_synced_at")
+	private Instant capabilitiesSyncedAt;
 
 	@Column(name = "created_at", nullable = false, updatable = false)
 	private Instant createdAt;
@@ -96,6 +112,39 @@ public class Gateway {
 		this.updatedAt = Instant.now();
 	}
 
+	/**
+	 * The mirrored capability document, empty when none is stored or the stored one cannot be read (it is then treated
+	 * as unknown rather than failing the request).
+	 */
+	public Optional<GatewayCapabilities> capabilities() {
+		if (capabilities == null) {
+			return Optional.empty();
+		}
+		try {
+			return Optional.of(GatewayCapabilities.fromDocument(capabilities));
+		}
+		catch (IllegalArgumentException | ArithmeticException e) {
+			return Optional.empty();
+		}
+	}
+
+	/** Whether a mirror document is stored at all (readable or not). */
+	public boolean hasStoredCapabilities() {
+		return capabilities != null;
+	}
+
+	/** Used by the startup sync only; deliberately leaves {@code updatedAt} alone (the catalog data did not change). */
+	public void replaceCapabilities(GatewayCapabilities document, Instant syncedAt) {
+		this.capabilities = document.toStoredDocument();
+		this.capabilitiesSyncedAt = syncedAt;
+	}
+
+	/** Used by the startup sync when no adapter exists any more: the mirror must not claim anything. */
+	public void clearCapabilities(Instant syncedAt) {
+		this.capabilities = null;
+		this.capabilitiesSyncedAt = syncedAt;
+	}
+
 	public Long getId() {
 		return id;
 	}
@@ -118,6 +167,10 @@ public class Gateway {
 
 	public boolean isActive() {
 		return active;
+	}
+
+	public Instant getCapabilitiesSyncedAt() {
+		return capabilitiesSyncedAt;
 	}
 
 	public Instant getCreatedAt() {

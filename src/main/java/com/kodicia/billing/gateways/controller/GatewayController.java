@@ -52,8 +52,11 @@ public class GatewayController {
 	}
 
 	@PostMapping
-	@Operation(summary = "Create a gateway")
+	@Operation(summary = "Create a gateway", description = "Creates a catalog gateway. Its `capabilities` (what the adapter can do) "
+			+ "are READ-ONLY: the adapter in code is the source of truth and they are mirrored at startup, so a body that carries "
+			+ "`capabilities` or `capabilitiesSyncedAt` is answered with 400. Creating the row never creates an adapter.")
 	public ResponseEntity<GatewayResponse> create(@Valid @RequestBody CreateGatewayRequest request) {
+		request.rejectReadOnlyFields();
 		GatewayResponse body = GatewayResponse
 				.from(createGateway.execute(request.code(), request.name(), request.description()));
 		return ResponseEntity.created(URI.create("/api/v1/gateways/" + body.publicId())).body(body);
@@ -78,8 +81,10 @@ public class GatewayController {
 	}
 
 	@PatchMapping("/{publicId}")
-	@Operation(summary = "Update a gateway")
+	@Operation(summary = "Update a gateway", description = "Updates `name` and/or `description`. `capabilities` and "
+			+ "`capabilitiesSyncedAt` are read-only (declared by the adapter in code): a body that carries either is answered with 400.")
 	public GatewayResponse update(@PathVariable UUID publicId, @Valid @RequestBody UpdateGatewayRequest request) {
+		request.rejectReadOnlyFields();
 		return GatewayResponse.from(updateGateway.execute(publicId, request.name(), request.description()));
 	}
 

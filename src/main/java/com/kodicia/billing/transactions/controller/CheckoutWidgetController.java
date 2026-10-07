@@ -34,7 +34,11 @@ public class CheckoutWidgetController {
 	}
 
 	@GetMapping
-	@Operation(summary = "Get the checkout session being paid")
+	@Operation(summary = "Get the checkout session being paid",
+			description = "What the customer-facing screen needs: amount, currency, description, gateway code and name, status, expiry "
+					+ "and `features`, a few safe booleans about what the session's gateway offers this tenant (`bankSelection`, `linkPayment`, "
+					+ "`directCharge`; false for a gateway that declares nothing). They are derived from the tenant's effective capabilities; "
+					+ "no tenant data, limits or parameters are exposed.")
 	public CheckoutSessionPublicView get() {
 		CheckoutSessionService.View view = getCheckoutSession.forWidget(CheckoutContext.require().id());
 		return CheckoutSessionPublicView.from(view.session(), view.gateway());
