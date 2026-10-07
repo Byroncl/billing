@@ -11,15 +11,18 @@ import org.springframework.stereotype.Component;
 public class ReplaceTenantGatewayCredentials {
 
 	private final TenantGatewayService service;
+	private final GatewayCredentialsValidator credentialsValidator;
 
-	public ReplaceTenantGatewayCredentials(TenantGatewayService service) {
+	public ReplaceTenantGatewayCredentials(TenantGatewayService service,
+			GatewayCredentialsValidator credentialsValidator) {
 		this.service = service;
+		this.credentialsValidator = credentialsValidator;
 	}
 
 	/** Replaces the credentials with newly encrypted ones. */
 	public TenantGateway execute(UUID tenantPublicId, UUID publicId, Map<String, Object> credentials) {
 		TenantGateway tenantGateway = service.findOrThrow(tenantPublicId, publicId);
-		GatewayCredentialsValidator.validate(tenantGateway.getGateway().getCode(), credentials);
+		credentialsValidator.validate(tenantGateway.getGateway().getCode(), credentials);
 		tenantGateway.replaceCredentials(service.encrypt(credentials));
 		return service.save(tenantGateway);
 	}

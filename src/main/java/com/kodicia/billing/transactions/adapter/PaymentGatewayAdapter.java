@@ -11,6 +11,12 @@ import java.util.Optional;
  */
 public interface PaymentGatewayAdapter {
 
+	/** Width of {@code transactions.gateway_client_ref}: the longest client reference an adapter may declare. */
+	int MAX_CLIENT_REFERENCE_LENGTH = 15;
+
+	/** Length used for a LINK adapter that declares none. */
+	int DEFAULT_CLIENT_REFERENCE_LENGTH = 14;
+
 	/** Catalog gateway code this adapter handles (e.g. {@code STRIPE}). Must be unique among adapters. */
 	String code();
 
@@ -31,6 +37,27 @@ public interface PaymentGatewayAdapter {
 	/** The collection flow of this gateway; {@link GatewayFlow#SERVER_CHARGE} (today's behaviour) unless overridden. */
 	default GatewayFlow flow() {
 		return GatewayFlow.SERVER_CHARGE;
+	}
+
+	/**
+	 * LINK adapters only: the EXACT number of characters of the short client reference the shared code generates for
+	 * each payment of this gateway (random uppercase base32, stored in the transaction and sent through
+	 * {@link InitiationRequest#clientRef()}). Use it when the provider's own limit is smaller than our 36-char public
+	 * ids: declare the length that fits, e.g. 14 for a 15-char limit, at most {@link #MAX_CLIENT_REFERENCE_LENGTH} (the
+	 * width of the stored column). 0 (the default) means the gateway needs no short reference: none is generated for a
+	 * SERVER_CHARGE gateway, and a LINK gateway (which is always located through its reference) gets
+	 * {@link #DEFAULT_CLIENT_REFERENCE_LENGTH}.
+	 */
+	default int clientReferenceLength() {
+		return 0;
+	}
+
+	/**
+	 * The limits of this provider's API, read by the shared code (today only the on-demand check interval is applied;
+	 * the per-minute counters are declared for the rate-limit queue). Unlimited with a 3 s interval by default.
+	 */
+	default GatewayRateLimits rateLimits() {
+		return GatewayRateLimits.UNLIMITED;
 	}
 
 	/** How long a link created by {@link #initiate} stays valid (LINK adapters only). */

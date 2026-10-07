@@ -4,6 +4,7 @@ import java.net.URI;
 import java.time.Duration;
 import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
 /**
@@ -14,19 +15,38 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param linkTtlHours how long a payment link stays valid, 1..24 hours
  * @param onDemandInterval minimum time between two on-demand status checks of the same transaction
  * @param linkHosts allowlist of hosts a returned payment URL may point to ({@code *.example.com} matches subdomains)
+ * @param linksPerMinute payment links Payphone allows per minute (declared through the adapter; not enforced yet)
+ * @param statusPerMinute status queries Payphone allows per minute (declared through the adapter; not enforced yet)
  */
 @ConfigurationProperties(prefix = "kodicia.gateways.payphone")
 public record PayphoneProperties(
 		@DefaultValue("https://pay.payphonetodoesposible.com") String baseUrl,
 		@DefaultValue("1") Integer linkTtlHours,
 		@DefaultValue("3s") Duration onDemandInterval,
-		@DefaultValue({ "payp.page.link", "pay.payphonetodoesposible.com", "payphone.app", "*.payphone.app" }) List<String> linkHosts) {
+		@DefaultValue({ "payp.page.link", "pay.payphonetodoesposible.com", "payphone.app", "*.payphone.app" }) List<String> linkHosts,
+		@DefaultValue("25") Integer linksPerMinute,
+		@DefaultValue("25") Integer statusPerMinute) {
 
+	static final int DEFAULT_PER_MINUTE = 25;
 	static final String DEFAULT_BASE_URL = "https://pay.payphonetodoesposible.com";
 	static final List<String> DEFAULT_LINK_HOSTS = List.of("payp.page.link", "pay.payphonetodoesposible.com",
 			"payphone.app", "*.payphone.app");
 
+	/** The properties without the per-minute limits (they take their defaults). */
+	public PayphoneProperties(String baseUrl, Integer linkTtlHours, Duration onDemandInterval, List<String> linkHosts) {
+		this(baseUrl, linkTtlHours, onDemandInterval, linkHosts, null, null);
+	}
+
+	@ConstructorBinding
 	public PayphoneProperties {
+		linksPerMinute = linksPerMinute == null ? DEFAULT_PER_MINUTE : linksPerMinute;
+		statusPerMinute = statusPerMinute == null ? DEFAULT_PER_MINUTE : statusPerMinute;
+		if (linksPerMinute < 0) {
+			throw new IllegalArgumentException("kodicia.gateways.payphone.links-per-minute must not be negative");
+		}
+		if (statusPerMinute < 0) {
+			throw new IllegalArgumentException("kodicia.gateways.payphone.status-per-minute must not be negative");
+		}
 		baseUrl = baseUrl == null || baseUrl.isBlank() ? DEFAULT_BASE_URL : baseUrl.strip();
 		linkTtlHours = linkTtlHours == null ? 1 : linkTtlHours;
 		onDemandInterval = onDemandInterval == null ? Duration.ofSeconds(3) : onDemandInterval;

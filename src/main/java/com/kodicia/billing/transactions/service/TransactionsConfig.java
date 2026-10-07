@@ -11,8 +11,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties({ WebhookProperties.class, IdempotencyProperties.class,
-		com.kodicia.billing.transactions.payphone.PayphoneProperties.class })
+@EnableConfigurationProperties({ WebhookProperties.class, IdempotencyProperties.class })
 class TransactionsConfig {
 
 	/** Single time source for expiry and monthly-window computation. */

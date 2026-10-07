@@ -13,9 +13,11 @@ import org.springframework.stereotype.Component;
 public class CreateTenantGateway {
 
 	private final TenantGatewayService service;
+	private final GatewayCredentialsValidator credentialsValidator;
 
-	public CreateTenantGateway(TenantGatewayService service) {
+	public CreateTenantGateway(TenantGatewayService service, GatewayCredentialsValidator credentialsValidator) {
 		this.service = service;
+		this.credentialsValidator = credentialsValidator;
 	}
 
 	/**
@@ -29,7 +31,7 @@ public class CreateTenantGateway {
 			throw new GatewayInactiveException(gateway.getCode());
 		}
 		service.assertNotEnabled(tenantId, gateway);
-		GatewayCredentialsValidator.validate(gateway.getCode(), credentials);
+		credentialsValidator.validate(gateway.getCode(), credentials);
 		return service.save(TenantGateway.create(tenantId, gateway, service.encrypt(credentials)));
 	}
 }

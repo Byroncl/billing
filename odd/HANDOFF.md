@@ -126,6 +126,8 @@ Files: `docker-compose.yml` (project name `kodicia-billing`), `Dockerfile` (mult
 - The user integrates the real payment gateways himself: only the `PaymentGatewayAdapter` interface plus Payphone exist.
 - Migrations are frozen. Nullable `api_keys.public_key` and `checkout_sessions.api_key_id` stay for pre-V15 rows; only the Java factories forbid creating new ones.
 
+How to add a provider: create a package next to `transactions/payphone` with a `PaymentGatewayAdapter` bean (unique `code()`, `flow()`, `initiate`/`queryStatus` for LINK or `charge` for SERVER_CHARGE), a `GatewayCredentialsRule` bean for the same code (fixed error text, never the values; without one any JSON object is accepted), `clientReferenceLength()` (exact length of the short reference, at most 15, the column width) and `rateLimits()` (links/status per minute, 0 = unlimited, plus the on-demand interval), and any `@ConfigurationProperties` it enables in its own config class. Nothing outside that package changes: `ProviderIsolationArchitectureTest` fails if shared code imports a provider package or branches on `"PAYPHONE"`, and `SecondProviderContractTest` (test-only ACMEPAY) is the template.
+
 ## 10. Pending (priority order)
 1. Dashboard authentication beyond the platform admin token: refresh tokens, roles, CORS for the dashboard origin.
 2. Run the Payphone live smoke test (user) and settle the unverified points above.

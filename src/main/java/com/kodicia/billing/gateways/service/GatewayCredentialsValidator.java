@@ -1,30 +1,37 @@
 package com.kodicia.billing.gateways.service;
 
 import com.kodicia.billing.gateways.domain.InvalidGatewayCredentialsException;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import org.springframework.stereotype.Component;
 
 /**
- * Gateway-specific checks of the credentials a tenant sends when enabling a gateway or replacing its credentials. Only
- * gateways with a known shape are checked; every other gateway keeps accepting any credentials. The offending values
- * are never echoed in the error.
+ * Gateway-specific checks of the credentials a tenant sends when enabling a gateway or replacing its credentials. The
+ * checks come from the {@link GatewayCredentialsRule} beans that providers register; a gateway without a rule keeps
+ * accepting any credentials. The offending values are never echoed in the error.
  */
-public final class GatewayCredentialsValidator {
+@Component
+public class GatewayCredentialsValidator {
 
-	private GatewayCredentialsValidator() {
-	}
+	private final Map<String, GatewayCredentialsRule> rules = new HashMap<>();
 
-	/** @throws InvalidGatewayCredentialsException when the credentials lack what the gateway needs */
-	public static void validate(String gatewayCode, Map<String, Object> credentials) {
-		if ("PAYPHONE".equalsIgnoreCase(gatewayCode)) {
-			requireText(gatewayCode, credentials, "token");
-			requireText(gatewayCode, credentials, "storeId");
+	/** @throws IllegalStateException when two rules declare the same (case-insensitive) gateway code */
+	public GatewayCredentialsValidator(List<GatewayCredentialsRule> rules) {
+		for (GatewayCredentialsRule rule : rules) {
+			String code = rule.gatewayCode().toUpperCase(Locale.ROOT);
+			if (this.rules.putIfAbsent(code, rule) != null) {
+				throw new IllegalStateException("Duplicate gateway credentials rule for code " + code);
+			}
 		}
 	}
 
-	private static void requireText(String gatewayCode, Map<String, Object> credentials, String key) {
-		Object value = credentials == null ? null : credentials.get(key);
-		if (!(value instanceof String text) || text.isBlank()) {
-			throw new InvalidGatewayCredentialsException(gatewayCode);
+	/** @throws InvalidGatewayCredentialsException when the credentials lack what the gateway needs */
+	public void validate(String gatewayCode, Map<String, Object> credentials) {
+		GatewayCredentialsRule rule = gatewayCode == null ? null : rules.get(gatewayCode.toUpperCase(Locale.ROOT));
+		if (rule != null) {
+			rule.validate(credentials);
 		}
 	}
 }

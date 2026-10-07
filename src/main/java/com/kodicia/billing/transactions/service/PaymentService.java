@@ -3,10 +3,10 @@ package com.kodicia.billing.transactions.service;
 import com.kodicia.billing.gateways.domain.TenantGateway;
 import com.kodicia.billing.outbox.OutboxService;
 import com.kodicia.billing.transactions.adapter.ChargeResult;
+import com.kodicia.billing.transactions.adapter.ClientReferences;
 import com.kodicia.billing.transactions.adapter.GatewayFlow;
 import com.kodicia.billing.transactions.adapter.PaymentGatewayAdapter;
 import com.kodicia.billing.transactions.adapter.PaymentGatewayRegistry;
-import com.kodicia.billing.transactions.payphone.ClientRefs;
 import com.kodicia.billing.transactions.domain.CheckoutSession;
 import com.kodicia.billing.transactions.domain.CheckoutSessionGoneException;
 import com.kodicia.billing.transactions.domain.Transaction;
@@ -88,7 +88,7 @@ public class PaymentService {
 		PaymentGatewayAdapter linkAdapter = registry.find(gateway.getGateway().getCode())
 				.filter(a -> a.flow() == GatewayFlow.LINK).orElse(null);
 		if (linkAdapter != null) {
-			created.assignGatewayClientRef(newClientRef());
+			created.assignGatewayClientRef(newClientRef(linkAdapter));
 		}
 		Transaction transaction = transactions.save(created);
 		session.complete(clock.instant());
@@ -108,10 +108,20 @@ public class PaymentService {
 		return new Opened(transaction, gateway);
 	}
 
-	/** A short reference no other transaction uses (a collision is astronomically rare, but is retried). */
-	private String newClientRef() {
+	/**
+	 * A short reference no other transaction uses (a collision is astronomically rare, but is retried), of the length
+	 * the adapter declares. A LINK transaction is always located through its reference, so a LINK adapter that declares
+	 * none gets {@link PaymentGatewayAdapter#DEFAULT_CLIENT_REFERENCE_LENGTH}.
+	 */
+	private String newClientRef(PaymentGatewayAdapter adapter) {
+		int length = adapter.clientReferenceLength() > 0 ? adapter.clientReferenceLength()
+				: PaymentGatewayAdapter.DEFAULT_CLIENT_REFERENCE_LENGTH;
+		if (length > PaymentGatewayAdapter.MAX_CLIENT_REFERENCE_LENGTH) {
+			throw new IllegalStateException("Gateway " + adapter.code() + " declares a client reference of " + length
+					+ " characters; the stored column holds at most " + PaymentGatewayAdapter.MAX_CLIENT_REFERENCE_LENGTH);
+		}
 		for (int i = 0; i < 5; i++) {
-			String ref = ClientRefs.generate();
+			String ref = ClientReferences.generate(length);
 			if (!transactions.existsByGatewayClientRef(ref)) {
 				return ref;
 			}

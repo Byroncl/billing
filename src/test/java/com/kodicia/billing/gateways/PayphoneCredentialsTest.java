@@ -31,6 +31,8 @@ public class PayphoneCredentialsTest {
 	@Autowired
 	ReplaceTenantGatewayCredentials replace;
 	@Autowired
+	GatewayCredentialsValidator validator;
+	@Autowired
 	TenantRepository tenants;
 	@Autowired
 	GatewayRepository gateways;
@@ -60,26 +62,26 @@ public class PayphoneCredentialsTest {
 
 	@Test
 	void payphoneNeedsBothValuesNonBlank() {
-		assertThatCode(() -> GatewayCredentialsValidator.validate("PAYPHONE", creds("t", "s"))).doesNotThrowAnyException();
+		assertThatCode(() -> validator.validate("PAYPHONE", creds("t", "s"))).doesNotThrowAnyException();
 		for (Map<String, Object> bad : java.util.List.<Map<String, Object>>of(creds(null, "s"), creds("t", null), creds("", "s"),
 				creds("t", "  "), creds(12345, "s"), creds("t", 99), creds(null, null), Map.<String, Object>of("apiKey", "x"))) {
-			assertThatThrownBy(() -> GatewayCredentialsValidator.validate("PAYPHONE", bad))
+			assertThatThrownBy(() -> validator.validate("PAYPHONE", bad))
 					.isInstanceOf(InvalidGatewayCredentialsException.class);
 		}
 	}
 
 	@Test
 	void theErrorNeverEchoesTheCredentials() {
-		assertThatThrownBy(() -> GatewayCredentialsValidator.validate("PAYPHONE", creds("SECRET-TOKEN", " ")))
+		assertThatThrownBy(() -> validator.validate("PAYPHONE", creds("SECRET-TOKEN", " ")))
 				.isInstanceOf(InvalidGatewayCredentialsException.class).hasMessageNotContaining("SECRET-TOKEN")
 				.hasMessageContaining("token").hasMessageContaining("storeId");
 	}
 
 	@Test
 	void otherGatewaysAreNotValidated() {
-		assertThatCode(() -> GatewayCredentialsValidator.validate("STRIPE", Map.of("apiKey", "x")))
+		assertThatCode(() -> validator.validate("STRIPE", Map.of("apiKey", "x")))
 				.doesNotThrowAnyException();
-		assertThatCode(() -> GatewayCredentialsValidator.validate("STRIPE", Map.of("token", ""))).doesNotThrowAnyException();
+		assertThatCode(() -> validator.validate("STRIPE", Map.of("token", ""))).doesNotThrowAnyException();
 	}
 
 	// ---- use cases ----

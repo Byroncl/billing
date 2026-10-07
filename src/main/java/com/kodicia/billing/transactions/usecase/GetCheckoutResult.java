@@ -2,6 +2,8 @@ package com.kodicia.billing.transactions.usecase;
 
 import com.kodicia.billing.gateways.domain.TenantGateway;
 import com.kodicia.billing.transactions.adapter.GatewayFlow;
+import com.kodicia.billing.transactions.adapter.GatewayRateLimits;
+import com.kodicia.billing.transactions.adapter.PaymentGatewayAdapter;
 import com.kodicia.billing.transactions.adapter.PaymentGatewayRegistry;
 import com.kodicia.billing.transactions.domain.CheckoutSession;
 import com.kodicia.billing.transactions.domain.CheckoutSessionGoneException;
@@ -10,12 +12,12 @@ import com.kodicia.billing.transactions.domain.Transaction;
 import com.kodicia.billing.transactions.domain.TransactionStatus;
 import com.kodicia.billing.transactions.dto.CheckoutResultResponse;
 import com.kodicia.billing.transactions.dto.PaymentAction;
-import com.kodicia.billing.transactions.payphone.PayphoneProperties;
 import com.kodicia.billing.transactions.repository.CheckoutSessionRepository;
 import com.kodicia.billing.transactions.repository.TransactionRepository;
 import com.kodicia.billing.transactions.service.GatewayResolver;
 import com.kodicia.billing.transactions.service.LinkPaymentVerifier;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Set;
 import org.springframework.stereotype.Component;
@@ -26,7 +28,7 @@ import org.springframework.stereotype.Component;
  *
  * <p>For a link-based payment that is still PENDING it adds the {@code action} (while the link has not expired) and runs
  * an ON-DEMAND status check against the gateway so the customer sees the outcome quickly. The check is throttled to one
- * per {@code on-demand-interval} per transaction by an atomic conditional update of {@code last_checked_at}, so
+ * per on-demand interval per transaction (the interval the transaction's gateway adapter declares in {@link PaymentGatewayAdapter#rateLimits()}) by an atomic conditional update of {@code last_checked_at}, so
  * concurrent polls cannot stampede the gateway. Not a database transaction as a whole: the gateway call runs with none
  * open. A failed check is ignored: the answer simply stays PENDING.
  */
@@ -38,18 +40,16 @@ public class GetCheckoutResult {
 	private final GatewayResolver gateways;
 	private final PaymentGatewayRegistry registry;
 	private final LinkPaymentVerifier verifier;
-	private final PayphoneProperties properties;
 	private final Clock clock;
 
 	public GetCheckoutResult(CheckoutSessionRepository sessions, TransactionRepository transactions,
 			GatewayResolver gateways, PaymentGatewayRegistry registry, LinkPaymentVerifier verifier,
-			PayphoneProperties properties, Clock clock) {
+			Clock clock) {
 		this.sessions = sessions;
 		this.transactions = transactions;
 		this.gateways = gateways;
 		this.registry = registry;
 		this.verifier = verifier;
-		this.properties = properties;
 		this.clock = clock;
 	}
 
@@ -81,13 +81,18 @@ public class GetCheckoutResult {
 
 	private Transaction checkOnDemand(Transaction transaction) {
 		try {
-			Instant now = clock.instant();
-			if (transactions.claimStatusCheck(transaction.getId(), now, now.minus(properties.onDemandInterval())) != 1) {
-				return transaction;
-			}
 			TenantGateway gateway = gateways.byIds(Set.of(transaction.getTenantGatewayId()))
 					.get(transaction.getTenantGatewayId());
-			if (gateway == null || !isLink(gateway)) {
+			PaymentGatewayAdapter adapter = gateway == null ? null
+					: registry.find(gateway.getGateway().getCode()).orElse(null);
+			// The interval is the provider's; a gateway without an adapter gets the default one.
+			Duration interval = (adapter == null ? GatewayRateLimits.UNLIMITED : adapter.rateLimits())
+					.onDemandCheckInterval();
+			Instant now = clock.instant();
+			if (transactions.claimStatusCheck(transaction.getId(), now, now.minus(interval)) != 1) {
+				return transaction;
+			}
+			if (adapter == null || adapter.flow() != GatewayFlow.LINK) {
 				return transaction;
 			}
 			verifier.check(transaction, gateway);
@@ -96,9 +101,5 @@ public class GetCheckoutResult {
 		catch (RuntimeException e) {
 			return transaction;
 		}
-	}
-
-	private boolean isLink(TenantGateway gateway) {
-		return registry.find(gateway.getGateway().getCode()).map(a -> a.flow() == GatewayFlow.LINK).orElse(false);
 	}
 }

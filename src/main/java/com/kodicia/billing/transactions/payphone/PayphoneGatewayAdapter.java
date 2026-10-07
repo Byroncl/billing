@@ -4,6 +4,7 @@ import com.kodicia.billing.transactions.adapter.ChargeQuery;
 import com.kodicia.billing.transactions.adapter.ChargeRequest;
 import com.kodicia.billing.transactions.adapter.ChargeResult;
 import com.kodicia.billing.transactions.adapter.GatewayFlow;
+import com.kodicia.billing.transactions.adapter.GatewayRateLimits;
 import com.kodicia.billing.transactions.adapter.InitiationRequest;
 import com.kodicia.billing.transactions.adapter.InitiationResult;
 import com.kodicia.billing.transactions.adapter.PaymentGatewayAdapter;
@@ -57,6 +58,18 @@ public class PayphoneGatewayAdapter implements PaymentGatewayAdapter {
 	@Override
 	public Duration linkTtl() {
 		return properties.linkTtl();
+	}
+
+	/** The stored reference stays {@link ClientRefs#LENGTH} (14) characters: one below Payphone's 15-char limit. */
+	@Override
+	public int clientReferenceLength() {
+		return ClientRefs.LENGTH;
+	}
+
+	@Override
+	public GatewayRateLimits rateLimits() {
+		return new GatewayRateLimits(properties.linksPerMinute(), properties.statusPerMinute(),
+				properties.onDemandInterval());
 	}
 
 	/** Payphone links are not charged by the server: this adapter only supports the LINK flow. */
