@@ -18,6 +18,9 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long>,
 
 	Optional<Transaction> findByPublicIdAndTenantId(UUID publicId, Long tenantId);
 
+	/** The transaction created by paying a session (at most one: the column is unique). */
+	Optional<Transaction> findByCheckoutSessionId(Long checkoutSessionId);
+
 	/** Transactions of the tenant with one of the statuses created in {@code [from, to)}. */
 	@Query("select count(t) from Transaction t where t.tenantId = :tenantId and t.status in :statuses "
 			+ "and t.createdAt >= :from and t.createdAt < :to")

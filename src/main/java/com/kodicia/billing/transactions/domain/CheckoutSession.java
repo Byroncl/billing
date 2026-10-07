@@ -68,6 +68,10 @@ public class CheckoutSession {
 	@Column(name = "updated_at", nullable = false)
 	private Instant updatedAt;
 
+	/** When the session became COMPLETED; null while not completed (and for rows completed before V10). */
+	@Column(name = "completed_at")
+	private Instant completedAt;
+
 	@Version
 	@Column(nullable = false)
 	private Long version;
@@ -99,11 +103,21 @@ public class CheckoutSession {
 
 	/** @throws IllegalStateException when the session is not OPEN */
 	public void complete() {
+		complete(Instant.now());
+	}
+
+	/** @throws IllegalStateException when the session is not OPEN */
+	public void complete(Instant now) {
 		if (status != CheckoutSessionStatus.OPEN) {
 			throw new IllegalStateException("Only an OPEN session can be completed");
 		}
 		status = CheckoutSessionStatus.COMPLETED;
-		updatedAt = Instant.now();
+		completedAt = now;
+		updatedAt = now;
+	}
+
+	public Instant getCompletedAt() {
+		return completedAt;
 	}
 
 	public Long getId() {

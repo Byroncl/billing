@@ -7,10 +7,13 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Collections;
 import java.util.Optional;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -25,15 +28,25 @@ public class CheckoutTokenFilter extends OncePerRequestFilter {
 	static final String UNAUTHORIZED = "Missing or invalid checkout token.";
 	static final String GONE = "The checkout session has expired or is no longer open.";
 	static final String ORIGIN_FORBIDDEN = "Origin not allowed.";
+	/** The one endpoint (with GET) that may still be read after the session completed, inside the result window. */
+	static final String RESULT_PATH = PREFIX + "/session/result";
 
 	private final ObjectProvider<CheckoutSessionLookup> lookup;
 	private final ObjectProvider<CheckoutOriginPolicy> originPolicy;
-	private final Clock clock = Clock.systemUTC();
+	private final Duration resultWindow;
+	private final Clock clock;
 
 	public CheckoutTokenFilter(ObjectProvider<CheckoutSessionLookup> lookup,
-			ObjectProvider<CheckoutOriginPolicy> originPolicy) {
+			ObjectProvider<CheckoutOriginPolicy> originPolicy, Duration resultWindow) {
+		this(lookup, originPolicy, resultWindow, Clock.systemUTC());
+	}
+
+	CheckoutTokenFilter(ObjectProvider<CheckoutSessionLookup> lookup, ObjectProvider<CheckoutOriginPolicy> originPolicy,
+			Duration resultWindow, Clock clock) {
 		this.lookup = lookup;
 		this.originPolicy = originPolicy;
+		this.resultWindow = resultWindow;
+		this.clock = clock;
 	}
 
 	@Override
@@ -61,12 +74,30 @@ public class CheckoutTokenFilter extends OncePerRequestFilter {
 			ProblemResponses.write(request, response, HttpStatus.FORBIDDEN, ORIGIN_FORBIDDEN);
 			return;
 		}
-		if (session.state() != CheckoutSessionAccess.State.OPEN || session.isExpired(clock.instant())) {
+		if (!stateAllows(request, session)) {
 			ProblemResponses.write(request, response, HttpStatus.GONE, GONE);
 			return;
 		}
 		request.setAttribute(CheckoutContext.ATTRIBUTE, session);
 		chain.doFilter(request, response);
+	}
+
+	/**
+	 * An OPEN, unexpired session may use any widget endpoint. A COMPLETED session may only read its result, i.e. exactly
+	 * {@code GET /api/v1/checkout/session/result}, and only within the result window after it completed. Expired,
+	 * CANCELLED and every other combination are rejected.
+	 */
+	private boolean stateAllows(HttpServletRequest request, CheckoutSessionAccess session) {
+		Instant now = clock.instant();
+		if (session.state() == CheckoutSessionAccess.State.OPEN) {
+			return !session.isExpired(now);
+		}
+		return session.state() == CheckoutSessionAccess.State.COMPLETED && isResultRead(request)
+				&& session.isCompletedWithin(resultWindow, now);
+	}
+
+	private static boolean isResultRead(HttpServletRequest request) {
+		return HttpMethod.GET.name().equals(request.getMethod()) && RequestPaths.isExactly(request, RESULT_PATH);
 	}
 
 	/**

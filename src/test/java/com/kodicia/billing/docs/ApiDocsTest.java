@@ -54,7 +54,10 @@ class ApiDocsTest {
 
 		assertThat(merchant).isNotEmpty().allMatch(p -> p.startsWith("/api/v1/merchant/"));
 		assertThat(merchant).contains("/api/v1/merchant/checkout-sessions", "/api/v1/merchant/transactions");
-		assertThat(widget).containsExactlyInAnyOrder("/api/v1/checkout/session", "/api/v1/checkout/session/pay");
+		assertThat(widget).containsExactlyInAnyOrder("/api/v1/checkout/session", "/api/v1/checkout/session/pay",
+				"/api/v1/checkout/session/result");
+		assertThat(merchant).doesNotContain("/api/v1/checkout/session/result");
+		assertThat(admin).doesNotContain("/api/v1/checkout/session/result");
 		assertThat(admin).isNotEmpty().noneMatch(p -> p.startsWith("/api/v1/merchant/") || p.startsWith("/api/v1/checkout/"));
 		assertThat(admin).contains("/api/v1/tenants", "/api/v1/gateways");
 		assertThat(admin).anyMatch(p -> p.endsWith("/api-keys")).anyMatch(p -> p.endsWith("/users"))
@@ -85,7 +88,29 @@ class ApiDocsTest {
 	}
 
 	@Test
-	void everyOperationHasTagAndSummary() throws Exception {
+	void resultEndpointIsDocumentedWithPollingGuidanceAndOnlyThreeFields() throws Exception {
+		JsonNode widget = doc("widget");
+		JsonNode op = widget.at("/paths/~1api~1v1~1checkout~1session~1result/get");
+		assertThat(op.isMissingNode()).isFalse();
+		assertThat(op.path("summary").asString()).isNotBlank();
+		assertThat(op.path("tags").get(0).asString()).isEqualTo("Checkout widget");
+		assertThat(op.path("description").asString()).contains("2 seconds").contains("60 seconds")
+				.containsIgnoringCase("webhook");
+		assertThat(op.at("/security/0/CheckoutToken").isMissingNode()).isFalse();
+		assertThat(op.at("/responses/200/content/*~1*/schema/$ref").asString())
+				.endsWith("/CheckoutResultResponse");
+		for (String code : List.of("401", "403", "410")) {
+			assertThat(op.at("/responses/" + code).isMissingNode()).as(code).isFalse();
+		}
+		JsonNode props = widget.at("/components/schemas/CheckoutResultResponse/properties");
+		List<String> names = new ArrayList<>();
+		props.propertyNames().forEach(names::add);
+		assertThat(names).containsExactlyInAnyOrder("sessionStatus", "paymentStatus", "completedAt");
+		assertThat(doc("merchant").toString()).doesNotContain("CheckoutResultResponse");
+	}
+
+	@Test
+	void everyOperationHasTagAndSummary()throws Exception {
 		for (String group : List.of("admin", "merchant", "widget")) {
 			JsonNode paths = doc(group).get("paths");
 			paths.propertyNames().forEach(p -> paths.get(p).propertyNames().forEach(method -> {

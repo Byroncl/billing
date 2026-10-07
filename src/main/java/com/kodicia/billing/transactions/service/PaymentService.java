@@ -73,7 +73,7 @@ public class PaymentService {
 		Transaction transaction = transactions.save(Transaction.create(session.getTenantId(), gateway.getId(),
 				session.getId(), session.getExternalId(), session.getAmount(), session.getDescription(),
 				session.getMetadata(), clock.instant()));
-		session.complete();
+		session.complete(clock.instant());
 		sessions.saveAndFlush(session);
 		transactions.flush();
 		// Same database transaction: the charge job exists if and only if the PENDING transaction does.

@@ -1,6 +1,8 @@
 package com.kodicia.billing.auth;
 
+import java.time.Duration;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -31,9 +33,10 @@ class AuthFilterConfig {
 
 	@Bean
 	FilterRegistrationBean<CheckoutTokenFilter> checkoutTokenFilter(ObjectProvider<CheckoutSessionLookup> lookup,
-			ObjectProvider<CheckoutOriginPolicy> originPolicy) {
+			ObjectProvider<CheckoutOriginPolicy> originPolicy,
+			@Value("${kodicia.checkout.result-window:30m}") Duration resultWindow) {
 		FilterRegistrationBean<CheckoutTokenFilter> bean = new FilterRegistrationBean<>(
-				new CheckoutTokenFilter(lookup, originPolicy));
+				new CheckoutTokenFilter(lookup, originPolicy, resultWindow));
 		bean.setOrder(11);
 		return bean;
 	}
