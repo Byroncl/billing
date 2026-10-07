@@ -29,11 +29,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.Function;
+import java.util.function.LongFunction;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Tenant-scoped report computation with no web types, so a later admin variant can reuse it. All sums and counts are
+ * Tenant-scoped report computation with no web types, so a later admin variant can reuse it. {@link AdminReportsService} reuses its shaping helpers. All sums and counts are
  * produced by GROUP BY queries; this class only shapes the (few) aggregate rows: zero-filling buckets, ratios and
  * the roll-up of days into months. Days and months are Guayaquil calendar days and months.
  */
@@ -70,8 +71,13 @@ public class ReportsService {
 
 	/** One summary per gateway code that has transactions in the range, ordered by code. */
 	public List<GatewaySummary> byGateway(Long tenantId, ReportRange range) {
+		return groupByGateway(reports.totalsByGatewayAndStatus(tenantId, range.from(), range.to()));
+	}
+
+	/** Shared with the admin variant: folds the (gateway, status) rows into one summary per gateway code. */
+	static List<GatewaySummary> groupByGateway(List<GatewayStatusRow> rows) {
 		Map<String, List<StatusRow>> byCode = new TreeMap<>();
-		for (GatewayStatusRow row : reports.totalsByGatewayAndStatus(tenantId, range.from(), range.to())) {
+		for (GatewayStatusRow row : rows) {
 			byCode.computeIfAbsent(row.gatewayCode(), k -> new ArrayList<>())
 					.add(new StatusRow(row.status(), row.count(), row.amount()));
 		}
@@ -85,13 +91,20 @@ public class ReportsService {
 	 * @throws InvalidQueryException when the range touches more than 366 buckets
 	 */
 	public List<Bucket> timeseries(Long tenantId, ReportRange range, Granularity granularity) {
+		return buildTimeseries(range, granularity,
+				offset -> reports.dailyTotals(tenantId, range.from(), range.to(), offset));
+	}
+
+	/** Shared with the admin variant: {@code dailyRows} runs the one aggregate query for the given UTC offset. */
+	static List<Bucket> buildTimeseries(ReportRange range, Granularity granularity,
+			LongFunction<List<DayRow>> dailyRows) {
 		LocalDate first = range.from().atZone(BillingConstants.ZONE).toLocalDate();
 		LocalDate last = range.to().minusNanos(1).atZone(BillingConstants.ZONE).toLocalDate();
 		List<LocalDate> starts = bucketStarts(first, last, granularity);
 		long offset = DayOffset.seconds(BillingConstants.ZONE, range.from(), range.to());
 		Map<LocalDate, long[]> counts = new TreeMap<>();
 		Map<LocalDate, BigDecimal> amounts = new TreeMap<>();
-		for (DayRow row : reports.dailyTotals(tenantId, range.from(), range.to(), offset)) {
+		for (DayRow row : dailyRows.apply(offset)) {
 			LocalDate day = LocalDate.ofEpochDay(row.localEpochDay());
 			LocalDate key = granularity == Granularity.MONTH ? day.withDayOfMonth(1) : day;
 			long[] c = counts.computeIfAbsent(key, k -> new long[2]);
@@ -123,24 +136,31 @@ public class ReportsService {
 		MonthWindow window = limitsEnforcer.currentWindow();
 		TenantLimits l = limits.findByTenantId(tenantId).orElse(null);
 		LimitsEnforcer.Usage used = limitsEnforcer.usage(tenantId);
-		Integer countLimit = l == null ? null : l.getMonthlyTransactionCountLimit();
-		BigDecimal amountLimit = l == null ? null : l.getMonthlyTransactionAmountLimit();
-		CountUsage count = new CountUsage(countLimit, used.count(),
-				countLimit == null ? null : Math.max(0L, countLimit - used.count()),
-				countLimit == null ? null : percent(BigDecimal.valueOf(used.count()), BigDecimal.valueOf(countLimit)));
-		BigDecimal usedAmount = used.amount().setScale(2, RoundingMode.HALF_UP);
-		AmountUsage amount = new AmountUsage(amountLimit, usedAmount,
-				amountLimit == null ? null : amountLimit.subtract(usedAmount).max(ZERO_MONEY).setScale(2, RoundingMode.HALF_UP),
-				amountLimit == null ? null : percent(usedAmount, amountLimit));
+		CountUsage count = countUsage(l == null ? null : l.getMonthlyTransactionCountLimit(), used.count());
+		AmountUsage amount = amountUsage(l == null ? null : l.getMonthlyTransactionAmountLimit(), used.amount());
 		return new LimitsUsage(window.from(), window.to(), l == null ? null : l.getMaxTransactionAmount(), count,
 				amount);
+	}
+
+	/** The count block of the limits report (shared with the admin alerts so both show the same numbers). */
+	static CountUsage countUsage(Integer limit, long used) {
+		return new CountUsage(limit, used, limit == null ? null : Math.max(0L, limit - used),
+				limit == null ? null : percent(BigDecimal.valueOf(used), BigDecimal.valueOf(limit)));
+	}
+
+	/** The amount block of the limits report (shared with the admin alerts). */
+	static AmountUsage amountUsage(BigDecimal limit, BigDecimal used) {
+		BigDecimal usedAmount = used.setScale(2, RoundingMode.HALF_UP);
+		return new AmountUsage(limit, usedAmount,
+				limit == null ? null : limit.subtract(usedAmount).max(ZERO_MONEY).setScale(2, RoundingMode.HALF_UP),
+				limit == null ? null : percent(usedAmount, limit));
 	}
 
 	private static BigDecimal percent(BigDecimal used, BigDecimal limit) {
 		return used.multiply(BigDecimal.valueOf(100)).divide(limit, 2, RoundingMode.HALF_UP);
 	}
 
-	private static Summary summarize(List<StatusRow> rows) {
+	static Summary summarize(List<StatusRow> rows) {
 		Map<TransactionStatus, StatusTotal> byStatus = new EnumMap<>(TransactionStatus.class);
 		rows.forEach(r -> byStatus.merge(r.status(), new StatusTotal(r.count(), r.amount()),
 				(a, b) -> new StatusTotal(a.count() + b.count(), a.amount().add(b.amount()))));

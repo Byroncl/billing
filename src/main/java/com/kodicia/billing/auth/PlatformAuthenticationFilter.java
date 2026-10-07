@@ -29,11 +29,11 @@ import org.springframework.web.filter.OncePerRequestFilter;
 public class PlatformAuthenticationFilter extends OncePerRequestFilter {
 
 	/**
-	 * THE list of protected admin prefixes, all lowercase. Adding an admin area (for example the cross-tenant reports)
+	 * THE list of protected admin prefixes, all lowercase. Adding an admin area
 	 * means adding one entry here; the admin API docs group derives its paths from it too.
 	 */
 	public static final List<String> PROTECTED_PREFIXES = List.of("/api/v1/tenants", "/api/v1/gateways",
-			"/api/v1/platform-users");
+			"/api/v1/platform-users", "/api/v1/admin");
 
 	static final String SCHEME = "Bearer ";
 	static final int MAX_TOKEN_LENGTH = 4096;

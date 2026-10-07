@@ -54,7 +54,8 @@ class PlatformAuthenticationFilterTest {
 
 	static final String UNAUTHORIZED = "Missing or invalid access token.";
 	static final String FORBIDDEN = "This endpoint requires a platform access token.";
-	static final List<String> ADMIN_PREFIXES = List.of("/api/v1/tenants", "/api/v1/gateways", "/api/v1/platform-users");
+	static final List<String> ADMIN_PREFIXES = List.of("/api/v1/tenants", "/api/v1/gateways", "/api/v1/platform-users",
+			"/api/v1/admin");
 
 	@Autowired
 	MockMvc mvc;

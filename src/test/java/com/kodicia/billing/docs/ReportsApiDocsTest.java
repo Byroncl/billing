@@ -42,9 +42,9 @@ class ReportsApiDocsTest {
 		List<String> merchant = new ArrayList<>();
 		doc("merchant").get("paths").propertyNames().forEach(merchant::add);
 		assertThat(merchant).containsAll(REPORT_PATHS);
-		for (String other : List.of("admin", "widget")) {
-			assertThat(doc(other).get("paths").toString()).doesNotContain("/reports/");
-		}
+		assertThat(doc("widget").get("paths").toString()).doesNotContain("/reports/");
+		// The admin group documents the cross-tenant reports (see AdminReportsApiDocsTest), never the merchant ones.
+		assertThat(doc("admin").get("paths").toString()).doesNotContain("/merchant/reports/");
 	}
 
 	@Test

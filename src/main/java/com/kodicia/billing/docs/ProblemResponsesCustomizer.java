@@ -95,7 +95,7 @@ class ProblemResponsesCustomizer implements OpenApiCustomizer {
 				if (hasInput) {
 					codes.put("400", "Invalid request.");
 				}
-				if (byId || path.contains("{tenantPublicId}")) {
+				if (byId || path.contains("{tenantPublicId}") || hasQueryParameter(op, "tenantPublicId")) {
 					codes.put("404", "Resource not found.");
 				}
 				if (write) {
@@ -104,6 +104,12 @@ class ProblemResponsesCustomizer implements OpenApiCustomizer {
 			}
 		}
 		return codes;
+	}
+
+	/** An optional tenant filter that 404s when the tenant does not exist (the admin cross-tenant reports). */
+	private static boolean hasQueryParameter(Operation op, String name) {
+		return op.getParameters() != null
+				&& op.getParameters().stream().anyMatch(p -> "query".equals(p.getIn()) && name.equals(p.getName()));
 	}
 
 	private static boolean hasIdempotencyKey(Operation op) {
