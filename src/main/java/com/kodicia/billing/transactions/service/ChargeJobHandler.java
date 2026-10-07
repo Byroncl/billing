@@ -76,6 +76,10 @@ public class ChargeJobHandler implements OutboxJobHandler {
 			return JobOutcome.skipped();
 		}
 		PaymentGatewayAdapter adapter = found.get();
+		if (adapter.flow() == com.kodicia.billing.transactions.adapter.GatewayFlow.LINK) {
+			// Link gateways are verified by the VERIFY job, never charged by the server.
+			return JobOutcome.skipped();
+		}
 
 		String credentials;
 		try {

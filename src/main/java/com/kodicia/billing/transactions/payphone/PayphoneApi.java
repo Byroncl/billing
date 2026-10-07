@@ -1,0 +1,180 @@
+package com.kodicia.billing.transactions.payphone;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.Iterator;
+import java.util.Map;
+import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Minimal Payphone HTTP client (JDK {@link HttpClient}: 5 s connect, 10 s request, redirects never followed). It talks
+ * ONLY to the configured base URL. The token is used for the Authorization header and nowhere else: it is never logged
+ * and never part of an exception message, and neither are response bodies.
+ */
+@org.springframework.stereotype.Component
+public class PayphoneApi {
+
+	private static final Logger log = LoggerFactory.getLogger(PayphoneApi.class);
+	private static final JsonMapper MAPPER = JsonMapper.builder().build();
+	private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
+	private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(10);
+
+	/** Body of {@code POST /api/Links}; amounts are integer cents. Field names are Payphone's. */
+	public record LinkRequest(long amount, long amountWithoutTax, long amountWithTax, long tax, long service, long tip,
+			String currency, String reference, String clientTransactionId, String storeId, String additionalData,
+			boolean oneTime, int expireIn, boolean isAmountEditable) {
+	}
+
+	/** The fields of a sale that matter here; any may be null when Payphone omits them. */
+	public record SaleStatus(Integer statusCode, String transactionStatus, String transactionId) {
+	}
+
+	/** Result of a status query: the HTTP status and the sale (null when Payphone knows no such sale yet). */
+	public record SaleLookup(int httpStatus, SaleStatus sale) {
+	}
+
+	private final HttpClient client;
+	private final String baseUrl;
+
+	public PayphoneApi(PayphoneProperties properties) {
+		this.baseUrl = properties.baseUrl().endsWith("/") ? properties.baseUrl().substring(0, properties.baseUrl().length() - 1)
+				: properties.baseUrl();
+		this.client = HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT).followRedirects(HttpClient.Redirect.NEVER)
+				.build();
+	}
+
+	/** Creates a payment link and returns the URL string Payphone answered (not yet validated). */
+	public String createLink(String token, LinkRequest request) {
+		String json = MAPPER.writeValueAsString(request);
+		HttpRequest http = HttpRequest.newBuilder(URI.create(baseUrl + "/api/Links")).timeout(REQUEST_TIMEOUT)
+				.header("Authorization", "Bearer " + token).header("Content-Type", "application/json")
+				.header("Accept", "application/json").POST(HttpRequest.BodyPublishers.ofString(json)).build();
+		HttpResponse<String> response = send(http);
+		int status = response.statusCode();
+		if (status / 100 != 2) {
+			throw failure("link request", status);
+		}
+		String body = response.body() == null ? "" : response.body().strip();
+		if (body.length() >= 2 && body.startsWith("\"") && body.endsWith("\"")) {
+			body = body.substring(1, body.length() - 1);
+		}
+		if (body.isBlank()) {
+			throw new PayphoneException("Payphone answered the link request without a URL");
+		}
+		return body;
+	}
+
+	/** Looks a sale up by the client transaction id we sent (our short ref). */
+	public SaleLookup lookupByClientRef(String token, String clientRef) {
+		String path = "/api/Sale/client/" + URLEncoder.encode(clientRef, StandardCharsets.UTF_8);
+		HttpRequest http = HttpRequest.newBuilder(URI.create(baseUrl + path)).timeout(REQUEST_TIMEOUT)
+				.header("Authorization", "Bearer " + token).header("Content-Type", "application/json")
+				.header("Accept", "application/json").GET().build();
+		HttpResponse<String> response = send(http);
+		int status = response.statusCode();
+		if (status == 404 || status == 400) {
+			// Unverified against the real API: a link not paid yet is expected to answer one of these.
+			return new SaleLookup(status, null);
+		}
+		if (status / 100 != 2) {
+			throw failure("status query", status);
+		}
+		return new SaleLookup(status, parseSale(response.body()));
+	}
+
+	public Optional<SaleStatus> findByClientRef(String token, String clientRef) {
+		return Optional.ofNullable(lookupByClientRef(token, clientRef).sale());
+	}
+
+	private HttpResponse<String> send(HttpRequest request) {
+		try {
+			return client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+		}
+		catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new PayphoneException("Payphone call was interrupted");
+		}
+		catch (IOException | RuntimeException e) {
+			// Only a fixed text: the exception message may carry the URL or other detail.
+			throw new PayphoneException("Payphone could not be reached");
+		}
+	}
+
+	private static PayphoneException failure(String what, int status) {
+		if (status == 401 || status == 403) {
+			log.warn("Payphone rejected the credentials (HTTP {}) on a {}: check the tenant's Payphone gateway configuration",
+					status, what);
+			return new PayphoneException("Payphone rejected the credentials (HTTP " + status + ")", true);
+		}
+		return new PayphoneException("Payphone answered the " + what + " with HTTP " + status);
+	}
+
+	private static SaleStatus parseSale(String body) {
+		if (body == null || body.isBlank()) {
+			throw new PayphoneException("Payphone answered the status query without a body");
+		}
+		JsonNode root;
+		try {
+			root = MAPPER.readTree(body);
+		}
+		catch (RuntimeException e) {
+			throw new PayphoneException("Payphone answered the status query with an unreadable body");
+		}
+		if (root != null && root.isArray()) {
+			root = root.isEmpty() ? null : root.get(0);
+		}
+		if (root == null || !root.isObject()) {
+			throw new PayphoneException("Payphone answered the status query with an unexpected body");
+		}
+		return new SaleStatus(intValue(field(root, "statusCode")), textValue(field(root, "transactionStatus")),
+				textValue(field(root, "transactionId")));
+	}
+
+	/** Case-insensitive property lookup (the docs show camelCase, the notification PascalCase). */
+	private static JsonNode field(JsonNode object, String name) {
+		Iterator<Map.Entry<String, JsonNode>> it = object.properties().iterator();
+		while (it.hasNext()) {
+			Map.Entry<String, JsonNode> entry = it.next();
+			if (entry.getKey().equalsIgnoreCase(name)) {
+				return entry.getValue();
+			}
+		}
+		return null;
+	}
+
+	private static Integer intValue(JsonNode node) {
+		if (node == null || node.isNull()) {
+			return null;
+		}
+		if (node.isIntegralNumber()) {
+			return node.asInt();
+		}
+		if (node.isString()) {
+			try {
+				return Integer.valueOf(node.asString().strip());
+			}
+			catch (NumberFormatException e) {
+				return null;
+			}
+		}
+		return null;
+	}
+
+	private static String textValue(JsonNode node) {
+		if (node == null || node.isNull() || node.isObject() || node.isArray()) {
+			return null;
+		}
+		String text = node.asString();
+		return text == null || text.isBlank() ? null : text.strip();
+	}
+}

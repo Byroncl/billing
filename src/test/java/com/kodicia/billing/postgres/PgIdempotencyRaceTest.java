@@ -116,8 +116,9 @@ class PgIdempotencyRaceTest extends PgIntegrationTest {
 		// The first request "still in flight": its key row exists, uncommitted (the unique index entry is pending).
 		Future<?> holder = holderPool.submit(() -> new TransactionTemplate(transactionManager)
 				.executeWithoutResult(s -> {
-					jdbc.update("insert into idempotency_keys (tenant_id, idem_key, request_hash, checkout_session_id, "
-							+ "token_encrypted, created_at, expires_at) values (?, 'busy', ?, ?, 'x', ?, ?)", m.id(),
+					jdbc.update("insert into idempotency_keys (tenant_id, api_key_id, idem_key, request_hash, "
+							+ "checkout_session_id, token_encrypted, created_at, expires_at) "
+							+ "values (?, ?, 'busy', ?, ?, 'x', ?, ?)", m.id(), m.key().getId(),
 							"0".repeat(64), seededSession, Timestamp.from(Instant.now()),
 							Timestamp.from(Instant.now().plusSeconds(3600)));
 					inserted.countDown();

@@ -6,17 +6,23 @@ import java.util.UUID;
 
 /**
  * Minimal view of a checkout session needed to authenticate a widget request. {@code completedAt} is null unless the
- * session is COMPLETED (and for sessions completed before it was recorded).
+ * session is COMPLETED (and for sessions completed before it was recorded). {@code apiKeyId} is the API key that
+ * created the session; null for sessions created before T24, which the widget rejects.
  */
 public record CheckoutSessionAccess(Long id, UUID publicId, Long tenantId, State state, Instant expiresAt,
-		Instant completedAt) {
+		Instant completedAt, Long apiKeyId) {
 
 	public enum State {
 		OPEN, COMPLETED, CANCELLED
 	}
 
 	public CheckoutSessionAccess(Long id, UUID publicId, Long tenantId, State state, Instant expiresAt) {
-		this(id, publicId, tenantId, state, expiresAt, null);
+		this(id, publicId, tenantId, state, expiresAt, null, null);
+	}
+
+	public CheckoutSessionAccess(Long id, UUID publicId, Long tenantId, State state, Instant expiresAt,
+			Instant completedAt) {
+		this(id, publicId, tenantId, state, expiresAt, completedAt, null);
 	}
 
 	public boolean isExpired(Instant now) {

@@ -51,6 +51,10 @@ public class CheckoutSession {
 	@Column(updatable = false)
 	private Map<String, Object> metadata;
 
+	/** Internal id of the API key that created the session; null for sessions created before V15 (rejected by the widget). */
+	@Column(name = "api_key_id", updatable = false)
+	private Long apiKeyId;
+
 	/** SHA-256 hex of the one-time token; the token itself is never stored. */
 	@Column(name = "token_hash", nullable = false, unique = true, updatable = false, length = 64)
 	private String tokenHash;
@@ -79,12 +83,23 @@ public class CheckoutSession {
 	protected CheckoutSession() {
 	}
 
-	public static CheckoutSession create(Long tenantId, Long tenantGatewayId, String externalId, BigDecimal amount,
-			String description, Map<String, Object> metadata, String tokenHash, Instant expiresAt, Instant now) {
+	/**
+	 * {@code apiKeyId} is the authenticated key that creates the session; it is what the widget public key is checked
+	 * against.
+	 *
+	 * @throws IllegalArgumentException when {@code apiKeyId} is null (such a session would be rejected by the widget)
+	 */
+	public static CheckoutSession create(Long tenantId, Long apiKeyId, Long tenantGatewayId, String externalId,
+			BigDecimal amount, String description, Map<String, Object> metadata, String tokenHash, Instant expiresAt,
+			Instant now) {
+		if (apiKeyId == null) {
+			throw new IllegalArgumentException("A checkout session requires the apiKeyId that creates it");
+		}
 		CheckoutSession s = new CheckoutSession();
 		s.publicId = UUID.randomUUID();
 		s.tenantId = tenantId;
 		s.tenantGatewayId = tenantGatewayId;
+		s.apiKeyId = apiKeyId;
 		s.externalId = externalId;
 		s.amount = amount.setScale(2, RoundingMode.UNNECESSARY);
 		s.description = description;
@@ -130,6 +145,10 @@ public class CheckoutSession {
 
 	public Long getTenantId() {
 		return tenantId;
+	}
+
+	public Long getApiKeyId() {
+		return apiKeyId;
 	}
 
 	public Long getTenantGatewayId() {

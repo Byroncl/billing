@@ -11,14 +11,15 @@ import org.springframework.http.HttpMethod;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
- * Answers CORS preflights for {@code /api/v1/checkout/**} before the token filter. A preflight carries no token, so
+ * Answers CORS preflights for {@code /api/v1/checkout/**} before the token filter (allowing the {@code X-Checkout-Token}
+ * and {@code X-Public-Key} request headers). A preflight carries neither header, so
  * it cannot be tied to a tenant: it is answered for any (syntactically sane) origin and carries no data. The real
  * request is what {@link CheckoutTokenFilter} checks against the tenant's allowed origins.
  */
 public class CheckoutCorsPreflightFilter extends OncePerRequestFilter {
 
 	static final String ALLOW_METHODS = "GET, POST, OPTIONS";
-	static final String ALLOW_HEADERS = CheckoutTokenFilter.HEADER + ", Content-Type";
+	static final String ALLOW_HEADERS = CheckoutTokenFilter.HEADER + ", " + CheckoutTokenFilter.PUBLIC_KEY_HEADER + ", Content-Type";
 	static final String MAX_AGE_SECONDS = "600";
 
 	/** Only characters that can appear in a serialized origin; keeps header injection and junk out of the echo. */

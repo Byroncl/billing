@@ -1,63 +1,139 @@
 # kodicia-billing: handoff
 
-Snapshot to continue the work from another machine. Last updated 2026-10-06, after commit `a011e26` (pushed to `origin/main`). Per-module detail and RED/GREEN evidence live in `odd/tasks/*.md`.
+Snapshot to continue the work from another machine. Last updated 2026-10-07, after T27. Per-module detail and RED/GREEN evidence live in `odd/tasks/*.md`.
 
-## What it is
-Backend for a payment gateway provider (Ecuador only, USD only). Kodicia integrates payment gateways and enables them per customer (tenant). Spring Boot 4.1.1, Java 21, Maven, Flyway, PostgreSQL (tests run on H2). Layers per module: controller, usecase, service, domain, repository, dto (adapter only for gateways).
+## Contents
+1. What it is
+2. Run it and test it
+3. Environment variables and properties
+4. Docker (PostgreSQL + app)
+5. Public key pair
+6. Idempotency
+7. Payphone integration and the live smoke test
+8. Done
+9. Decisions that are not obvious from the code
+10. Pending
+11. Working rules
 
-## Run it
-- JDK 21 and the Maven wrapper (`./mvnw`). Tests: `./mvnw -B test` (H2, no Docker needed; 1064 tests green at T21, tests tagged `postgres` are excluded by the `excludedGroups` pom property). After T23 the default suite has 1187 tests and the postgres group 359.
-- Real PostgreSQL tests (needs Docker; Testcontainers starts its own throwaway `postgres:16-alpine` on a random port): `./mvnw -B test -Dgroups=postgres -DexcludedGroups=` (358 tests, about 1 minute). They live in `src/test/java/com/kodicia/billing/postgres` (`Pg*Test`: thin subclasses re-running the existing H2 tests on PostgreSQL, plus PostgreSQL-only tests). The EXPLAIN report is written to `target/postgres-explain.txt`. Never point it at an existing container: it never reuses one.
-- Environment variables:
-  - `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`: PostgreSQL (defaults: `jdbc:postgresql://localhost:5433/kodicia_billing`, user and password `kodicia`; 5433 is this project's compose database, see "Docker" below).
-  - `GATEWAY_CREDENTIALS_KEY`: base64 of 32 random bytes (for example `openssl rand -base64 32`). The app refuses to start without it; it encrypts gateway credentials and webhook secrets.
-  - `DOCS_ENABLED`: `true` by default; set `false` in production until dashboard authentication exists.
-- API docs (Scalar): `/scalar`; OpenAPI JSON at `/v3/api-docs/{admin,merchant,widget}`.
-- Health: `GET /actuator/health` (and `/liveness`, `/readiness`), no auth, no details; only `health` is exposed. Readiness includes the database (503 DOWN while it is unreachable), liveness never does.
-- Database outage behaviour (T23): any connection-class failure (pool timeout, connection refused/lost, SQLState 08xxx) answers `503 application/problem+json` with the fixed detail "The service is temporarily unavailable. Please retry." and `Retry-After: 5`, never SQL, host or driver text. The auth filters (API key, checkout token, platform user) fail closed with the same 503, never 401. The lock-timeout 503 is unchanged. Schedulers survive ticks during an outage and resume on their own. Logs: one WARN per source per 30 s (collapsed counter), no stack trace. Pool: Hikari connection-timeout 5 s, validation 3 s, keepalive 5 min, max-lifetime 30 min, initialization-fail 30 s; Flyway 10 retries every 3 s (overridable through `DB_*` variables, see `application.properties`). An unreachable DB at boot logs one clear ERROR (host:port/db, no credentials).
-- Driver-level timeouts (T23b): `DB_SOCKET_TIMEOUT` (default `30`, SECONDS; the PostgreSQL driver aborts a query on a silent/dead connection after this long, `0` disables) and `DB_TCP_KEEPALIVE` (default `true`; OS-level TCP keep-alive). Keep `DB_SOCKET_TIMEOUT` above your slowest legitimate query. The 503 is documented in Scalar on every operation (with the `Retry-After` header).
-- Run the outage test (needs Docker; pauses and unpauses ONLY its own Testcontainers PostgreSQL, port unchanged, context not restarted): `./mvnw -B test -Dgroups=postgres -DexcludedGroups= -Dtest=PgDatabaseOutageTest`.
+## 1. What it is
+Backend for a payment gateway provider (Ecuador only, USD only). Kodicia integrates payment gateways and enables them per customer (tenant). Spring Boot 4.1.1, Java 21, Maven, Flyway, PostgreSQL (the default suite runs on H2; a second group runs on real PostgreSQL). Layers per module: controller, usecase, service, domain, repository, dto (adapter only for gateways).
 
-## Docker (PostgreSQL + app)
-Files: `docker-compose.yml` (project name `kodicia-billing`), `Dockerfile`, `.dockerignore`, `docker/postgres/init/` (startup folder mounted at `/docker-entrypoint-initdb.d`; runs only when the volume is first created; sets the DB timezone to UTC; the schema belongs to Flyway).
+## 2. Run it and test it
+- JDK 21 and the Maven wrapper (`./mvnw`).
+- Default suite (H2, no Docker, tests tagged `postgres` and `payphone-live` are excluded by the `excludedGroups` pom property): `./mvnw -B test`. After T27: 1350 tests, 0 failures, 1 skipped (the opt-in live Payphone test, skipped by design).
+- PostgreSQL group (needs Docker): `./mvnw -B test -Dgroups=postgres -DexcludedGroups=`. 443 tests, about 2 minutes. Testcontainers starts its OWN throwaway `postgres:16-alpine` on a random port and never reuses an existing container; it runs with `max_connections=300` because each cached Spring context keeps its own 10-connection pool. Tests live in `src/test/java/com/kodicia/billing/postgres` (`Pg*Test`: thin subclasses re-running the H2 tests on PostgreSQL, plus PostgreSQL-only tests). The EXPLAIN report is written to `target/postgres-explain.txt`. Run it as a separate step after the default suite (the forked JVM has died once or twice when started right after it: just re-run).
+- Outage test (pauses and unpauses ONLY its own Testcontainers PostgreSQL): `./mvnw -B test -Dgroups=postgres -DexcludedGroups= -Dtest=PgDatabaseOutageTest`.
+- API docs (Scalar): `/scalar`; OpenAPI JSON at `/v3/api-docs/{admin,merchant,widget,auth}`.
+- Health: `GET /actuator/health` (and `/liveness`, `/readiness`), no auth, no details; only `health` is exposed. Readiness includes the database (503 DOWN while unreachable); liveness never does.
+- Database outage behaviour (T23): any connection-class failure answers `503 application/problem+json` with a fixed detail and `Retry-After: 5`, never SQL, host or driver text. The auth filters fail closed with the same 503, never 401. Schedulers survive an outage and resume by themselves. Logs: one WARN per source per 30 s. An unreachable DB at boot logs one clear ERROR (host:port/db, no credentials).
+
+## 3. Environment variables and properties
+Required to boot (the app refuses to start without them): `GATEWAY_CREDENTIALS_KEY` and `JWT_SECRET`.
+
+| Variable | Required | Purpose and default |
+|---|---|---|
+| `DB_URL` | no | JDBC URL; default `jdbc:postgresql://localhost:5433/kodicia_billing` (this project's compose DB). Compose sets it for the app container. |
+| `DB_USERNAME`, `DB_PASSWORD` | no for the app (default `kodicia`); YES for compose | PostgreSQL credentials. |
+| `DB_NAME` | compose only | Database name, default `kodicia_billing`. |
+| `DB_HOST_PORT` | compose only | Host port of the DB, default `5433` (loopback). |
+| `APP_PORT` | compose only | Host port of the app, default `8080` (loopback). |
+| `GATEWAY_CREDENTIALS_KEY` | YES | Base64 of 32 random bytes. Encrypts gateway credentials, webhook secrets and idempotency tokens (AES-GCM). |
+| `JWT_SECRET` | YES | Base64, at least 32 bytes. Signs platform-admin access tokens (HS256, issuer `kodicia-billing`). |
+| `PLATFORM_ADMIN_EMAIL`, `PLATFORM_ADMIN_PASSWORD` | no | First platform admin, created at startup ONLY when `platform_users` is empty and both are set (password 12+ chars, at most 72 bytes; never logged). Remove them once the admin exists. |
+| `DOCS_ENABLED` | no | `true` by default in the app (compose default `false`). Turns off both the OpenAPI JSON and Scalar. |
+| `DB_CONNECTION_TIMEOUT_MS` | no | Hikari connection timeout, default `5000`. |
+| `DB_VALIDATION_TIMEOUT_MS` | no | Hikari validation timeout, default `3000`. |
+| `DB_KEEPALIVE_MS` | no | Hikari keepalive, default `300000`. |
+| `DB_MAX_LIFETIME_MS` | no | Hikari max lifetime, default `1800000` (keep at or below the network idle limit). |
+| `DB_INIT_FAIL_TIMEOUT_MS` | no | Wait for a slow DB at boot, default `30000`. |
+| `DB_SOCKET_TIMEOUT` | no | Driver socket timeout in SECONDS, default `30`, `0` disables; keep it above your slowest legitimate query. |
+| `DB_TCP_KEEPALIVE` | no | OS-level TCP keep-alive, default `true`. |
+| `DB_FLYWAY_CONNECT_RETRIES`, `DB_FLYWAY_CONNECT_RETRIES_INTERVAL` | no | Flyway first-connection retries, defaults `10` and `3s`. |
+| `TOKEN_PAYPHONE`, `STORE_ID_PAYPHONE` | only for the live smoke test | Read by `PayphoneLiveSmokeTest` only; never passed to the app or containers. |
+
+Properties in `application.properties` (defaults shown; none is required):
+- `kodicia.outbox.*`: `enabled=true` (switches ALL outbox schedulers, including the idempotency cleanup), `poll-interval-ms=2000`, `batch-size=20`, `max-attempts=8`, `stale-lock-minutes=5`, `reconcile-interval-ms=60000`, `reconcile-after-minutes=10`, `backoff=5s,30s,2m,10m,1h,3h,6h,12h`.
+- `kodicia.webhooks.*`: `max-attempts=8`, `connect-timeout=3s`, `request-timeout=5s`, `max-response-bytes=8192`, `allow-private-addresses=false` (DEVELOPMENT ONLY, disables the SSRF guard; keep false).
+- `kodicia.checkout.result-window=30m` (how long after payment the widget may still read `/session/result`; `0` disables).
+- `kodicia.idempotency.*`: `ttl=24h`, `cleanup-enabled=true`, `cleanup-interval-ms=3600000`.
+- `kodicia.gateways.payphone.*`: `base-url`, `link-ttl-hours=1` (1..24), `on-demand-interval=3s`, `link-hosts` (see section 7).
+- `kodicia.auth.access-token-ttl=60m` (the secret comes from `JWT_SECRET`).
+- Behind a proxy set `server.forward-headers-strategy` so `allowedIps` sees the real client address.
+
+Key generation lives OUTSIDE this repository: a separate local tool produces `JWT_SECRET` and `GATEWAY_CREDENTIALS_KEY`. Equivalent by hand: `openssl rand -base64 48` for `JWT_SECRET` and `openssl rand -base64 32` for `GATEWAY_CREDENTIALS_KEY`.
+
+## 4. Docker (PostgreSQL + app)
+Files: `docker-compose.yml` (project name `kodicia-billing`), `Dockerfile` (multi-stage: JDK 21 build, JRE 21 runtime, non-root, layered jar, no secrets baked in), `.dockerignore`, `docker/postgres/init/` (mounted at `/docker-entrypoint-initdb.d`; runs only when the volume is first created; sets the DB timezone to UTC; the schema belongs to Flyway).
 - Names (unique, so nothing else on the machine is touched): containers `kodicia-billing-db` and `kodicia-billing-app`, network `kodicia-billing-net`, volume `kodicia-billing-pgdata`.
-- Ports, both on `127.0.0.1` only: DB `5433` (`DB_HOST_PORT`), app `8080` (`APP_PORT`). 5433 because other projects on this machine already use 5432 (`zpays-backend-postgres`), 5442 (`notes-board-postgres`), 6379, 80/443, 3001, 3100, 3101. Check with `ss -ltn` before changing ports; never stop or reuse another project's containers.
-- Start only the DB and run the app from the IDE (the app default URL already points at `localhost:5433`): `docker compose up -d db`.
-- Start everything: `docker compose up -d --build`. Stop: `docker compose down`. Reset this project's data (deletes only `kodicia-billing-pgdata`): `docker compose -p kodicia-billing down -v`.
-- Variables (compose fails with a clear message when a required one is empty): required `DB_USERNAME`, `DB_PASSWORD`, `GATEWAY_CREDENTIALS_KEY` (base64 of 32 bytes), `JWT_SECRET` (base64, 32+ bytes); optional `DB_NAME` (default `kodicia_billing`), `DB_HOST_PORT` (5433), `APP_PORT` (8080), `PLATFORM_ADMIN_EMAIL`, `PLATFORM_ADMIN_PASSWORD` (12+ chars), `DOCS_ENABLED` (compose default `false`). The compose file passes only these to the containers; `.env` is never given wholesale (the Payphone variables stay out).
-- TODO for the user: add the compose variables above (placeholders) to `.env.example`; the writer could not edit it (permission denied) and `.env` is never touched by tooling.
-- Run compose without reading your real `.env` (for example for a throwaway check): create an env file with random values outside the repo and pass it explicitly, which replaces the automatic `.env`: `docker compose --env-file /path/to/throwaway.env -p kodicia-billing up -d --build`, then `docker compose --env-file /path/to/throwaway.env -p kodicia-billing down -v`. Use `config -q` (not plain `config`) to validate, since plain `config` prints resolved secrets.
+- Ports, both on `127.0.0.1` only: DB `5433` (`DB_HOST_PORT`), app `8080` (`APP_PORT`). 5433 because other projects on this machine use 5432, 5442, 6379, 80/443, 3001, 3100, 3101. Check with `ss -ltn` before changing ports; never stop or reuse another project's containers.
+- Only the DB (run the app from the IDE; its default URL already points at `localhost:5433`): `docker compose up -d db`.
+- Everything: `docker compose up -d --build`. Stop: `docker compose down`. Reset this project's data (deletes only `kodicia-billing-pgdata`): `docker compose -p kodicia-billing down -v`.
+- Compose variables (it fails with a clear message when a required one is empty): required `DB_USERNAME`, `DB_PASSWORD`, `GATEWAY_CREDENTIALS_KEY`, `JWT_SECRET`; optional `DB_NAME`, `DB_HOST_PORT`, `APP_PORT`, `PLATFORM_ADMIN_EMAIL`, `PLATFORM_ADMIN_PASSWORD`, `DOCS_ENABLED`. Only these reach the containers; `.env` is never given wholesale (the Payphone variables stay out).
+- `--env-file` how-to (never use the real `.env` for a verification): create an env file with random throwaway values OUTSIDE the repo and pass it explicitly, which replaces the automatic `.env`: `docker compose --env-file /path/to/throwaway.env -p kodicia-billing up -d --build`, later `docker compose --env-file /path/to/throwaway.env -p kodicia-billing down -v`. Validate with `config -q` (plain `config` prints resolved secrets).
+- TODO for the user: add the compose variables (placeholders) to `.env.example`; tooling never touches `.env` or `.env.example`.
 
-## Done
+## 5. Public key pair
+- Every API key has a paired public key, Stripe style: the secret key (`kod_...`, shown once, stored as SHA-256) is for the tenant's server; the public key is for the browser widget.
+- Format `kod_pk_` + 24 random base64url characters (144 bits). Stored in clear, UNIQUE, returned in every API key response and in the creation response. New keys always get one: the entity factory rejects a null or blank public key (`IllegalArgumentException`, T27). Keys created before V15 may still have NULL (the column is nullable) until rotated.
+- Widget calls (`/api/v1/checkout/**`) must carry BOTH headers: `X-Checkout-Token` (the one-time session token) and `X-Public-Key`. The filter requires that the key exists, is active and not expired, belongs to the session's tenant, and is the key that created the session. Any failure answers the same generic 401 as a bad token. Sessions are bound to their creating API key (`checkout_sessions.api_key_id`; the factory rejects a null key id since T27); old NULL rows are rejected by the widget. Deactivating or expiring a key kills its in-flight sessions. The CORS preflight allows `X-Public-Key`.
+- Rotation (admin, platform token): `POST /api/v1/tenants/{tenantPublicId}/api-keys/{publicId}/public-key` returns the new public key (also gives the first one to a pre-V15 key); the secret and settings do not change and the old public key stops working immediately.
+- Honest caveat: a public key is NOT a secret (it lives in the browser). The real protection of the widget is the one-time session token, the per-tenant `allowedOrigins`, and the secret key needed to create sessions. The pair adds: the widget identifies itself, a token cannot be used with another key's public key, and a key can be rotated without touching the secret.
+
+## 6. Idempotency
+- Optional header `Idempotency-Key` (1..128 chars of `[A-Za-z0-9_-]`, else 400) on `POST /api/v1/merchant/checkout-sessions`.
+- Scope is PER API KEY (T26, migration V17): uniqueness and lookup are on `(api_key_id, idem_key)`. A replay (same key, same canonical body, not expired) returns 201 with the original body and token plus `Idempotent-Replayed: true`. Another API key of the same tenant using the same string gets its own independent session.
+- Same key with a different body: 422. Same key while the first request is still in flight: 409 (the DB unique constraint arbitrates; the loser rolls back and a retry replays).
+- Retention `kodicia.idempotency.ttl=24h`; the stored token is AES-GCM encrypted. Cleanup of expired keys is scheduled and only runs while `kodicia.outbox.enabled=true` (and `kodicia.idempotency.cleanup-enabled=true`).
+- `externalId` is not unique (a failed payment can be retried with a new session).
+
+## 7. Payphone integration and the live smoke test
+- Gateway code `PAYPHONE` (create it in the catalog). Per-tenant credentials JSON `{"token": "...", "storeId": "..."}`, both required (400 otherwise) when enabling the gateway or replacing its credentials; stored AES-GCM encrypted.
+- LINK flow: the widget `POST /api/v1/checkout/session/pay` commits the PENDING transaction (short client ref of 14 chars, session COMPLETED, VERIFY job due in about 5 s) and AFTER the commit, outside any DB transaction, the SERVER creates the Payphone link with the tenant's token. Answer `200 {transactionPublicId, status: "PENDING", action: {type: "OPEN_URL", url, expiresAt}}`. The widget opens `url` in a NEW window or tab (Payphone forbids iframes) and polls `GET /api/v1/checkout/session/result`. If Payphone fails or returns a URL outside the allowlist: transaction FAILED, `transaction.failed` webhook, VERIFY job cancelled, `502` with `Retry-After: 10` (new session needed).
+- The result is learned ONLY by our server-to-server query `GET /api/Sale/client/{ref}`: by the VERIFY job (5, 5, 10, 10, 15, 15 s, then every 30 s until the link expiry plus 2 min, then FAILED) and on demand from `/session/result` while PENDING (at most one query per 3 s per transaction). `statusCode` 3 = APPROVED (gateway reference = Payphone `transactionId`), 2 = DECLINED. Errors calling Payphone never finalize a transaction.
+- URL allowlist `kodicia.gateways.payphone.link-hosts=payp.page.link,pay.payphonetodoesposible.com,payphone.app,*.payphone.app` (https only; `*.x` matches subdomains only). `base-url` is application configuration, never tenant input.
+- Payphone limits: 30 link creations per minute (shared per account); `clientTransactionId` max 15 chars.
+- NOT verified until the live run: whether `Sale/client` answers for a payment made through a link, and what it returns before the customer pays (404/400 is treated as "waiting"). Not done: Payphone's optional external notification endpoint; tax breakdown (everything is sent as `amountWithoutTax`).
+- LIVE smoke test (real API, 1-cent link). YOU run it with your own values; automated sessions must NEVER run it. It prints only the created URL and the HTTP status and status fields of the status query, never the token. It is `@Tag("payphone-live")` and runs only with `-Dpayphone.live=true` plus both variables (otherwise it is skipped, or fails with a clear message when the property is set but a variable is missing):
+
+  ```
+  TOKEN_PAYPHONE=... STORE_ID_PAYPHONE=... ./mvnw -B test -Dtest=PayphoneLiveSmokeTest -Dpayphone.live=true -Dgroups=payphone-live -DexcludedGroups=
+  ```
+
+  Export the two variables from your own `.env` in YOUR shell (for example `set -a; . ./.env; set +a`). Open the printed URL only if you want to pay the 1 cent; run it again afterwards to see the status change.
+- Details, evidence and unverified points: `odd/tasks/payphone.md`.
+
+## 8. Done
 | Area | Notes |
 |---|---|
 | tenants, users | CRUD-style endpoints without deletion; disabling is a flag; passwords BCrypt |
-| apikeys | scopes (`transactions:create`, ...), secret shown once and stored as SHA-256, editable `allowedIps` (IPv4/IPv6/CIDR) |
+| apikeys | scopes, secret shown once (SHA-256), editable `allowedIps`, public key pair and rotation |
 | gateways | global catalog plus per-tenant enablement; credentials AES-GCM encrypted, never returned |
-| configurations | per-tenant settings (webhook URL, `allowedOrigins`) and USD limits (max per transaction, monthly count, monthly amount); Ecuador calendar month |
-| auth | merchant API (`/api/v1/merchant/**`) with `X-API-Key`; widget API (`/api/v1/checkout/**`) with `X-Checkout-Token` and per-tenant Origin check |
-| transactions | checkout sessions, pay, limits enforcement, free `metadata` JSON |
-| outbox | charges queued in PostgreSQL with retries, stale-lock recovery and a reconciler for stuck PENDING transactions |
-| webhooks | signed with HMAC-SHA256 per tenant, one-time secret reveal, SSRF guard, delivery pinned to the validated IP |
-| docs | springdoc 3.1.1 plus scalar-webmvc 0.6.78 |
+| configurations | per-tenant settings (webhook URL, `allowedOrigins`) and USD limits; Ecuador calendar month |
+| auth | merchant API (`/api/v1/merchant/**`) with `X-API-Key`; widget API with `X-Checkout-Token` + `X-Public-Key` and per-tenant Origin check; platform admin API with JWT |
+| transactions | checkout sessions bound to their API key, pay, limits enforcement (locked), free `metadata` JSON, per-API-key idempotency |
+| outbox | charges in PostgreSQL with retries, stale-lock recovery, reconciler |
+| webhooks | HMAC-SHA256 per tenant, one-time secret reveal, SSRF guard, delivery pinned to the validated IP |
+| payphone | first real gateway (T25), payment-link flow |
+| reports | admin reports across tenants |
+| hardening | verified on real PostgreSQL; DB outage handling; Docker stack; T27 removed the key/session factories that could store NULL |
+| docs | springdoc plus scalar-webmvc |
 
-## Decisions that are not obvious from the code
-- Checkout-session flow (Stripe style): the tenant's backend creates a session with its secret API key and receives a one-time token; the browser widget only ever holds that token, so the secret key never reaches a browser.
-- Transactional outbox in PostgreSQL instead of Redis, so charges survive a backend crash. Redis only if volume ever demands it.
-- `allowedIps` is for server-to-server calls. The browser widget is controlled by `allowedOrigins`; the CDN IP is irrelevant because the CDN only serves the JS file.
-- The pay endpoint always answers `PENDING`; the final result is applied by the outbox worker and delivered to the tenant by webhook.
-- The user integrates the real payment gateways himself: only the `PaymentGatewayAdapter` interface exists, no implementation.
-- `externalId` is not unique (a failed payment can be retried with a new session). There is no idempotency key yet.
+## 9. Decisions that are not obvious from the code
+- Checkout-session flow (Stripe style): the tenant's backend creates a session with its secret API key and receives a one-time token; the browser only holds that token plus the public key.
+- Transactional outbox in PostgreSQL instead of Redis, so charges survive a backend crash.
+- `allowedIps` is for server-to-server calls. The browser widget is controlled by `allowedOrigins`; the CDN IP is irrelevant.
+- The pay endpoint answers `PENDING`; the final result is applied by the outbox worker (CHARGE job) or learned by the VERIFY job (link gateways) and delivered to the tenant by webhook.
+- The user integrates the real payment gateways himself: only the `PaymentGatewayAdapter` interface plus Payphone exist.
+- Migrations are frozen. Nullable `api_keys.public_key` and `checkout_sessions.api_key_id` stay for pre-V15 rows; only the Java factories forbid creating new ones.
 
-## Pending (priority order)
-1. **Dashboard authentication.** All admin endpoints and the admin docs are open. Needs a decision on how Kodicia staff log in (suggestion: a separate platform-users table, because `users` belongs to tenants).
-2. **Verify against real PostgreSQL.** Everything was tested on H2 only: the JSON `metadata` column, `FOR UPDATE SKIP LOCKED` parallelism in the outbox (on H2 a second worker gets an empty batch), and a real TLS webhook delivery (the TLS connector has no test).
-3. **Idempotency on session creation.**
-4. **Locking of the monthly limits.** Two simultaneous payments from different sessions can exceed a limit for an instant.
-5. **Real gateway adapters** (the user does these).
-6. **Widget**, built last: vanilla TypeScript web component served from a CDN, in a sibling folder of this repo; it holds only the checkout token and can rely on the tenant's webhook for the final result. Consider an iframe or gateway hosted fields once card data is involved.
+## 10. Pending (priority order)
+1. Dashboard authentication beyond the platform admin token: refresh tokens, roles, CORS for the dashboard origin.
+2. Run the Payphone live smoke test (user) and settle the unverified points above.
+3. Widget, built last: vanilla TypeScript web component from a CDN in a sibling folder; sends `X-Checkout-Token` and `X-Public-Key`, opens the Payphone link in a new window, polls `/session/result`.
+4. Real gateway adapters other than Payphone (the user does these).
+5. A real TLS webhook delivery has no test.
 
-## Working rules used so far
+## 11. Working rules used so far
 - Test-first (observe RED before implementation), one feature document per task in `odd/tasks/`.
 - Conventional commits split by work unit, no AI attribution.
-- Production hardening still needed: behind a proxy set `server.forward-headers-strategy` so `allowedIps` sees the real client address.
+- Never read or print the real `.env`; never run the live smoke test or compose from automated sessions.

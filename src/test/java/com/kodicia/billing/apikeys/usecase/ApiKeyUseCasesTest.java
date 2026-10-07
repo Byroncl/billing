@@ -29,6 +29,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
 class ApiKeyUseCasesTest {
@@ -41,12 +42,14 @@ class ApiKeyUseCasesTest {
 	ApiKeySecrets secrets;
 
 	private static ApiKey key() {
-		return ApiKey.create(7L, "ci", Set.of(ApiKeyScope.USERS_READ), null, "kod_abcdefgh", "HASH");
+		return ApiKey.create(7L, "ci", Set.of(ApiKeyScope.USERS_READ), null, "kod_abcdefgh", "HASH", Set.of(),
+				"kod_pk_AbCdEfGhIjKlMnOpQrStUvWx");
 	}
 
 	@Test
 	void createStoresOnlyHashAndReturnsSecretOnce() {
 		when(apiKeyService.resolveTenantId(TENANT)).thenReturn(7L);
+		when(secrets.generatePublicKey()).thenReturn("kod_pk_PUBLICKEYPUBLICKEY0001");
 		when(secrets.generate()).thenReturn(new ApiKeySecrets.GeneratedSecret("kod_RAWSECRET", "kod_RAWSECRE", "HASHED"));
 		when(apiKeyService.save(any(ApiKey.class))).thenAnswer(inv -> inv.getArgument(0));
 		Instant expires = Instant.now().plus(1, ChronoUnit.DAYS);
@@ -65,6 +68,7 @@ class ApiKeyUseCasesTest {
 		assertThat(key.isActive()).isTrue();
 		assertThat(key.getLastUsedAt()).isNull();
 		assertThat(key.getPublicId()).isNotNull();
+		assertThat(key.getPublicKey()).isEqualTo("kod_pk_PUBLICKEYPUBLICKEY0001");
 		assertThat(key.toString()).doesNotContain("RAWSECRET").doesNotContain("HASHED");
 	}
 
@@ -72,6 +76,7 @@ class ApiKeyUseCasesTest {
 	void createNormalizesAndStoresAllowedIps() {
 		when(apiKeyService.resolveTenantId(TENANT)).thenReturn(7L);
 		when(secrets.generate()).thenReturn(new ApiKeySecrets.GeneratedSecret("kod_RAWSECRET", "kod_RAWSECRE", "HASHED"));
+		when(secrets.generatePublicKey()).thenReturn("kod_pk_PUBLICKEYPUBLICKEY0001");
 		when(apiKeyService.save(any(ApiKey.class))).thenAnswer(inv -> inv.getArgument(0));
 
 		CreatedApiKey created = new CreateApiKey(apiKeyService, secrets).execute(TENANT, "ci",
@@ -84,6 +89,7 @@ class ApiKeyUseCasesTest {
 	void createWithoutAllowedIpsMeansNoRestriction() {
 		when(apiKeyService.resolveTenantId(TENANT)).thenReturn(7L);
 		when(secrets.generate()).thenReturn(new ApiKeySecrets.GeneratedSecret("kod_RAWSECRET", "kod_RAWSECRE", "HASHED"));
+		when(secrets.generatePublicKey()).thenReturn("kod_pk_PUBLICKEYPUBLICKEY0001");
 		when(apiKeyService.save(any(ApiKey.class))).thenAnswer(inv -> inv.getArgument(0));
 
 		CreatedApiKey created = new CreateApiKey(apiKeyService, secrets).execute(TENANT, "ci",
@@ -106,7 +112,7 @@ class ApiKeyUseCasesTest {
 	@Test
 	void updateAllowedIpsAbsentOrNullKeepsTheListEmptyClearsIt() {
 		ApiKey key = ApiKey.create(7L, "ci", Set.of(ApiKeyScope.USERS_READ), null, "kod_abcdefgh", "HASH",
-				Set.of("10.0.0.0/8"));
+				Set.of("10.0.0.0/8"), "kod_pk_AbCdEfGhIjKlMnOpQrStUvWx");
 		when(apiKeyService.findOrThrow(TENANT, key.getPublicId())).thenReturn(key);
 		when(apiKeyService.save(key)).thenReturn(key);
 		UpdateApiKey update = new UpdateApiKey(apiKeyService);
@@ -124,7 +130,7 @@ class ApiKeyUseCasesTest {
 	@Test
 	void updateWithInvalidAllowedIpLeavesTheKeyUnchangedAndUnsaved() {
 		ApiKey key = ApiKey.create(7L, "ci", Set.of(ApiKeyScope.USERS_READ), null, "kod_abcdefgh", "HASH",
-				Set.of("10.0.0.0/8"));
+				Set.of("10.0.0.0/8"), "kod_pk_AbCdEfGhIjKlMnOpQrStUvWx");
 		when(apiKeyService.findOrThrow(TENANT, key.getPublicId())).thenReturn(key);
 
 		assertThatThrownBy(() -> new UpdateApiKey(apiKeyService).execute(TENANT, key.getPublicId(), "renamed", null,
@@ -236,5 +242,60 @@ class ApiKeyUseCasesTest {
 
 		verify(apiKeyService, never()).save(any());
 		assertThat(key.getUpdatedAt()).isEqualTo(before);
+	}
+
+	// ---- public key rotation ----
+
+	@Test
+	void rotateReplacesOnlyThePublicKeyAndSaves() {
+		ApiKey key = ApiKey.create(7L, "ci", Set.of(ApiKeyScope.USERS_READ), Instant.now().plus(1, ChronoUnit.DAYS),
+				"kod_abcdefgh", "HASH", Set.of("10.0.0.0/8"), "kod_pk_OLDOLDOLDOLDOLDOLDOLD01");
+		Set<ApiKeyScope> scopes = key.getScopes();
+		Instant expires = key.getExpiresAt();
+		when(apiKeyService.findOrThrow(TENANT, key.getPublicId())).thenReturn(key);
+		when(secrets.generatePublicKey()).thenReturn("kod_pk_NEWNEWNEWNEWNEWNEWNEW01");
+		when(apiKeyService.save(any(ApiKey.class))).thenAnswer(inv -> inv.getArgument(0));
+
+		ApiKey rotated = new RotateApiKeyPublicKey(apiKeyService, secrets).execute(TENANT, key.getPublicId());
+
+		assertThat(rotated.getPublicKey()).isEqualTo("kod_pk_NEWNEWNEWNEWNEWNEWNEW01");
+		assertThat(rotated.getKeyHash()).isEqualTo("HASH");
+		assertThat(rotated.getKeyPrefix()).isEqualTo("kod_abcdefgh");
+		assertThat(rotated.getScopes()).isEqualTo(scopes);
+		assertThat(rotated.getAllowedIps()).containsExactly("10.0.0.0/8");
+		assertThat(rotated.getExpiresAt()).isEqualTo(expires);
+		assertThat(rotated.isActive()).isTrue();
+		assertThat(rotated.getName()).isEqualTo("ci");
+		verify(apiKeyService).save(key);
+	}
+
+	@Test
+	void rotateGivesAKeyWithoutPublicKeyItsFirstOne() {
+		ApiKey legacy = key();
+		// Simulates a row created before V15: the factory no longer allows a key without a public key.
+		ReflectionTestUtils.setField(legacy, "publicKey", null);
+		assertThat(legacy.getPublicKey()).isNull();
+		when(apiKeyService.findOrThrow(TENANT, legacy.getPublicId())).thenReturn(legacy);
+		when(secrets.generatePublicKey()).thenReturn("kod_pk_FIRSTFIRSTFIRSTFIRST001");
+		when(apiKeyService.save(any(ApiKey.class))).thenAnswer(inv -> inv.getArgument(0));
+
+		assertThat(new RotateApiKeyPublicKey(apiKeyService, secrets).execute(TENANT, legacy.getPublicId())
+				.getPublicKey()).isEqualTo("kod_pk_FIRSTFIRSTFIRSTFIRST001");
+	}
+
+	@Test
+	void rotateOfAnUnknownKeyOrTenantFailsWithoutSavingOrGenerating() {
+		UUID unknown = UUID.randomUUID();
+		when(apiKeyService.findOrThrow(TENANT, unknown)).thenThrow(new ApiKeyNotFoundException(unknown));
+		UUID otherTenant = UUID.randomUUID();
+		when(apiKeyService.findOrThrow(otherTenant, unknown)).thenThrow(new TenantNotFoundException(otherTenant));
+
+		assertThatThrownBy(() -> new RotateApiKeyPublicKey(apiKeyService, secrets).execute(TENANT, unknown))
+				.isInstanceOf(ApiKeyNotFoundException.class);
+		assertThatThrownBy(() -> new RotateApiKeyPublicKey(apiKeyService, secrets).execute(otherTenant, unknown))
+				.isInstanceOf(TenantNotFoundException.class);
+
+		verify(apiKeyService, never()).save(any());
+		verify(secrets, never()).generatePublicKey();
 	}
 }

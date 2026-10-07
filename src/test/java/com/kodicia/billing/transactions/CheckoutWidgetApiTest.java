@@ -62,7 +62,7 @@ public class CheckoutWidgetApiTest extends TransactionsTestSupport {
 	private ResultActions pay(String token) throws Exception {
 		var req = post(PAY);
 		if (token != null) {
-			req = req.header(TOKEN_HEADER, token);
+			req = req.headers(widgetHeaders(token));
 		}
 		return mvc.perform(req);
 	}
@@ -75,7 +75,7 @@ public class CheckoutWidgetApiTest extends TransactionsTestSupport {
 	@Test
 	void tokenIsRequired() throws Exception {
 		mvc.perform(get(SESSION)).andExpect(status().isUnauthorized());
-		mvc.perform(get(SESSION).header(TOKEN_HEADER, "chk_unknown")).andExpect(status().isUnauthorized());
+		mvc.perform(get(SESSION).headers(widgetHeaders("chk_unknown"))).andExpect(status().isUnauthorized());
 		pay(null).andExpect(status().isUnauthorized());
 		pay("chk_unknown").andExpect(status().isUnauthorized());
 	}
@@ -84,7 +84,7 @@ public class CheckoutWidgetApiTest extends TransactionsTestSupport {
 	void sessionViewIsPublicOnly() throws Exception {
 		Merchant m = merchantWithoutAdapter();
 		Seeded s = seedOpenSession(m, "15.00");
-		String body = mvc.perform(get(SESSION).header(TOKEN_HEADER, s.token())).andExpect(status().isOk())
+		String body = mvc.perform(get(SESSION).headers(widgetHeaders(s.token()))).andExpect(status().isOk())
 				.andExpect(jsonPath("$.amount").value(15.0)).andExpect(jsonPath("$.currency").value("USD"))
 				.andExpect(jsonPath("$.description").value("A description"))
 				.andExpect(jsonPath("$.gatewayCode").value(m.code()))
@@ -101,7 +101,7 @@ public class CheckoutWidgetApiTest extends TransactionsTestSupport {
 	void expiredSessionIs410ForReadAndPay() throws Exception {
 		Merchant m = merchantWithoutAdapter();
 		Seeded s = seedSession(m, "5.00", Instant.now().minusSeconds(1));
-		mvc.perform(get(SESSION).header(TOKEN_HEADER, s.token())).andExpect(status().isGone());
+		mvc.perform(get(SESSION).headers(widgetHeaders(s.token()))).andExpect(status().isGone());
 		pay(s.token()).andExpect(status().isGone());
 		assertThat(transactions.count()).isZero();
 	}
@@ -162,7 +162,7 @@ public class CheckoutWidgetApiTest extends TransactionsTestSupport {
 		Seeded s = seedOpenSession(m, "15.00");
 		pay(s.token()).andExpect(status().isOk());
 		pay(s.token()).andExpect(status().isGone());
-		mvc.perform(get(SESSION).header(TOKEN_HEADER, s.token())).andExpect(status().isGone());
+		mvc.perform(get(SESSION).headers(widgetHeaders(s.token()))).andExpect(status().isGone());
 		assertThat(transactions.count()).isEqualTo(1);
 	}
 

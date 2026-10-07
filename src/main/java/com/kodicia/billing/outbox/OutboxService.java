@@ -46,6 +46,33 @@ public class OutboxService {
 	}
 
 	/**
+	 * Like {@link #enqueue(String, Long, Map, int)} for a job whose first attempt is due after {@code firstDelay} and
+	 * that ends at {@code deadlineAt} instead of after {@code maxAttempts} (see {@link OutboxJob}).
+	 */
+	@Transactional
+	public OutboxJob enqueue(String type, Long aggregateId, Map<String, Object> payload, int maxAttempts,
+			Duration firstDelay, Instant deadlineAt) {
+		Instant now = clock.instant();
+		return jobs.saveAndFlush(
+				OutboxJob.create(type, aggregateId, payload, maxAttempts, now, now.plus(firstDelay), deadlineAt));
+	}
+
+	/**
+	 * Withdraws the job of (type, aggregate) when it is still PENDING (not claimed). Joins the caller's transaction.
+	 *
+	 * @return true when a pending job was cancelled; false when there is none or a worker already took it
+	 */
+	@Transactional
+	public boolean cancelPending(String type, Long aggregateId) {
+		return jobs.findByTypeAndAggregateId(type, aggregateId).filter(job -> job.getStatus() == OutboxStatus.PENDING)
+				.map(job -> {
+					job.cancel(clock.instant());
+					jobs.saveAndFlush(job);
+					return true;
+				}).orElse(false);
+	}
+
+	/**
 	 * Inserts the job unless one already exists for (type, aggregate), whatever its state. A concurrent insert that
 	 * loses the unique-key race surfaces as {@link DataIntegrityViolationException} to the caller.
 	 *
@@ -85,7 +112,7 @@ public class OutboxService {
 			case DONE -> job.markDone(now);
 			case SKIPPED -> job.markSkipped(now);
 			case RETRY -> {
-				Duration delay = backoff.delayFor(job.getAttempts() + 1);
+				Duration delay = outcome.delay() != null ? outcome.delay() : backoff.delayFor(job.getAttempts() + 1);
 				if (job.recordFailure(now, outcome.reason(), delay)) {
 					onExhausted.accept(job);
 				}

@@ -11,6 +11,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collections;
+import java.util.Objects;
 import java.util.Optional;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpHeaders;
@@ -18,33 +19,40 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.filter.OncePerRequestFilter;
 
-/** Authenticates {@code /api/v1/checkout/**} with the {@code X-Checkout-Token} header and, when the request carries an
+/**
+ * Authenticates {@code /api/v1/checkout/**} with the one-time {@code X-Checkout-Token} AND the {@code X-Public-Key}
+ * header of the API key that created the session (both are always required) and, when the request carries an
  * {@code Origin}, enforces the session tenant's allowed origins (CORS headers are added only for allowed origins).
  */
 public class CheckoutTokenFilter extends OncePerRequestFilter {
 
 	public static final String HEADER = "X-Checkout-Token";
+	/** Public (publishable) key header; required together with the token on every widget request. */
+	public static final String PUBLIC_KEY_HEADER = "X-Public-Key";
 	static final String PREFIX = "/api/v1/checkout";
 	static final int MAX_TOKEN_LENGTH = 256;
-	static final String UNAUTHORIZED = "Missing or invalid checkout token.";
+	static final int MAX_PUBLIC_KEY_LENGTH = 256;
+	static final String UNAUTHORIZED = "Missing or invalid checkout token or public key.";
 	static final String GONE = "The checkout session has expired or is no longer open.";
 	static final String ORIGIN_FORBIDDEN = "Origin not allowed.";
 	/** The one endpoint (with GET) that may still be read after the session completed, inside the result window. */
 	static final String RESULT_PATH = PREFIX + "/session/result";
 
 	private final ObjectProvider<CheckoutSessionLookup> lookup;
+	private final ObjectProvider<PublicKeyLookup> publicKeys;
 	private final ObjectProvider<CheckoutOriginPolicy> originPolicy;
 	private final Duration resultWindow;
 	private final Clock clock;
 
-	public CheckoutTokenFilter(ObjectProvider<CheckoutSessionLookup> lookup,
+	public CheckoutTokenFilter(ObjectProvider<CheckoutSessionLookup> lookup, ObjectProvider<PublicKeyLookup> publicKeys,
 			ObjectProvider<CheckoutOriginPolicy> originPolicy, Duration resultWindow) {
-		this(lookup, originPolicy, resultWindow, Clock.systemUTC());
+		this(lookup, publicKeys, originPolicy, resultWindow, Clock.systemUTC());
 	}
 
-	CheckoutTokenFilter(ObjectProvider<CheckoutSessionLookup> lookup, ObjectProvider<CheckoutOriginPolicy> originPolicy,
-			Duration resultWindow, Clock clock) {
+	CheckoutTokenFilter(ObjectProvider<CheckoutSessionLookup> lookup, ObjectProvider<PublicKeyLookup> publicKeys,
+			ObjectProvider<CheckoutOriginPolicy> originPolicy, Duration resultWindow, Clock clock) {
 		this.lookup = lookup;
+		this.publicKeys = publicKeys;
 		this.originPolicy = originPolicy;
 		this.resultWindow = resultWindow;
 		this.clock = clock;
@@ -59,8 +67,13 @@ public class CheckoutTokenFilter extends OncePerRequestFilter {
 	protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
 			throws ServletException, IOException {
 		String raw = request.getHeader(HEADER);
+		String publicKey = singlePublicKey(request);
 		CheckoutSessionLookup sessions = lookup.getIfAvailable();
-		if (raw == null || raw.isBlank() || raw.length() > MAX_TOKEN_LENGTH || sessions == null) {
+		PublicKeyLookup keys = publicKeys.getIfAvailable();
+		// Every way of failing authentication (including a missing, repeated or oversized public key header) is the
+		// same 401, byte for byte, and happens before any database access.
+		if (raw == null || raw.isBlank() || raw.length() > MAX_TOKEN_LENGTH || publicKey == null || sessions == null
+				|| keys == null) {
 			ProblemResponses.write(request, response, HttpStatus.UNAUTHORIZED, UNAUTHORIZED);
 			return;
 		}
@@ -77,6 +90,20 @@ public class CheckoutTokenFilter extends OncePerRequestFilter {
 			return;
 		}
 		CheckoutSessionAccess session = found.get();
+		// The public key must belong to the key that created the session. Checked right after the token and before the
+		// origin and the session state, so a wrong key learns nothing else; any failure is the generic 401.
+		boolean keyOk;
+		try {
+			keyOk = publicKeyMatches(keys, publicKey, session);
+		}
+		catch (RuntimeException e) {
+			DatabaseFailures.failClosed(request, response, e, "checkout public key lookup");
+			return;
+		}
+		if (!keyOk) {
+			ProblemResponses.write(request, response, HttpStatus.UNAUTHORIZED, UNAUTHORIZED);
+			return;
+		}
 		// Checked before the session state so a foreign origin learns nothing about the session.
 		boolean originOk;
 		try {
@@ -100,6 +127,31 @@ public class CheckoutTokenFilter extends OncePerRequestFilter {
 		}
 		request.setAttribute(CheckoutContext.ATTRIBUTE, session);
 		chain.doFilter(request, response);
+	}
+
+	/** The one public key header value, or null when it is missing, repeated, blank or longer than the cap. */
+	private static String singlePublicKey(HttpServletRequest request) {
+		var values = Collections.list(request.getHeaders(PUBLIC_KEY_HEADER));
+		if (values.size() != 1) {
+			return null;
+		}
+		String value = values.get(0);
+		return value == null || value.isBlank() || value.length() > MAX_PUBLIC_KEY_LENGTH ? null : value;
+	}
+
+	/**
+	 * True only when the public key exists (exact match), is active and unexpired, its tenant is active and not blocked,
+	 * it belongs to the session's tenant, and it is the key that created the session. Sessions without a creating key
+	 * (created before V15) never match.
+	 */
+	private boolean publicKeyMatches(PublicKeyLookup keys, String publicKey, CheckoutSessionAccess session) {
+		if (session.apiKeyId() == null) {
+			return false;
+		}
+		Optional<PublicKeyAccess> key = keys.findByPublicKey(publicKey);
+		return key.isPresent() && key.get().isUsableAt(clock.instant())
+				&& Objects.equals(key.get().apiKeyId(), session.apiKeyId())
+				&& Objects.equals(key.get().tenantId(), session.tenantId());
 	}
 
 	/**

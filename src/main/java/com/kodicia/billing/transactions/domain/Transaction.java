@@ -62,6 +62,24 @@ public class Transaction {
 	@Column(name = "gateway_reference", length = MAX_REFERENCE_LENGTH)
 	private String gatewayReference;
 
+	/** Short reference sent to link-based gateways (max 15 chars, unique); null for server-charged transactions. */
+	@Column(name = "gateway_client_ref", length = 15, updatable = false)
+	private String gatewayClientRef;
+
+	/** Where the customer pays (link gateways); null until the link exists. */
+	@Column(name = "payment_url", length = 500)
+	private String paymentUrl;
+
+	@Column(name = "payment_expires_at")
+	private Instant paymentExpiresAt;
+
+	/**
+	 * Last on-demand status check. Written ONLY by the atomic conditional update in the repository (never by the
+	 * entity), so a stale entity can never overwrite it and concurrent polls cannot both win.
+	 */
+	@Column(name = "last_checked_at", insertable = false, updatable = false)
+	private Instant lastCheckedAt;
+
 	@Column(name = "created_at", nullable = false, updatable = false)
 	private Instant createdAt;
 
@@ -99,6 +117,37 @@ public class Transaction {
 		this.gatewayReference = reference == null || reference.length() <= MAX_REFERENCE_LENGTH ? reference
 				: reference.substring(0, MAX_REFERENCE_LENGTH);
 		this.updatedAt = Instant.now();
+	}
+
+	/** Assigns the short gateway reference; only before the first save and only once. */
+	public void assignGatewayClientRef(String ref) {
+		if (this.gatewayClientRef != null) {
+			throw new IllegalStateException("The gateway client reference is already assigned");
+		}
+		this.gatewayClientRef = ref;
+	}
+
+	/** Stores the payment link the customer must open and when it expires. */
+	public void recordLink(String url, Instant expiresAt) {
+		this.paymentUrl = url;
+		this.paymentExpiresAt = expiresAt;
+		this.updatedAt = Instant.now();
+	}
+
+	public String getGatewayClientRef() {
+		return gatewayClientRef;
+	}
+
+	public String getPaymentUrl() {
+		return paymentUrl;
+	}
+
+	public Instant getPaymentExpiresAt() {
+		return paymentExpiresAt;
+	}
+
+	public Instant getLastCheckedAt() {
+		return lastCheckedAt;
 	}
 
 	public Long getId() {

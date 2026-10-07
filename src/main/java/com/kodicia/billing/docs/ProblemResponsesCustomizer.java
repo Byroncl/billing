@@ -10,6 +10,7 @@ import io.swagger.v3.oas.models.media.MediaType;
 import io.swagger.v3.oas.models.media.ObjectSchema;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.media.StringSchema;
+import io.swagger.v3.oas.models.headers.Header;
 import io.swagger.v3.oas.models.responses.ApiResponse;
 import io.swagger.v3.oas.models.responses.ApiResponses;
 import java.util.LinkedHashMap;
@@ -65,9 +66,9 @@ class ProblemResponsesCustomizer implements OpenApiCustomizer {
 				if (write) {
 					if (hasIdempotencyKey(op)) {
 						codes.put("409", "No active gateway available for the tenant, or a request with the same "
-								+ "Idempotency-Key is still being processed (retry shortly).");
-						codes.put("422", "A tenant limit was exceeded, or the Idempotency-Key was already used with a "
-								+ "different request body.");
+								+ "Idempotency-Key from the same API key is still being processed (retry shortly).");
+						codes.put("422", "A tenant limit was exceeded, or the same API key already used the "
+								+ "Idempotency-Key with a different request body.");
 					}
 					else {
 						codes.put("409", "No active gateway available for the tenant.");
@@ -76,13 +77,17 @@ class ProblemResponsesCustomizer implements OpenApiCustomizer {
 				}
 			}
 			case "widget" -> {
-				codes.put("401", "Missing or invalid checkout token.");
+				codes.put("401", "Missing or invalid checkout token or public key (the two cases are indistinguishable).");
 				codes.put("403", "The request origin is not allowed for this tenant.");
 				codes.put("404", "Checkout session not found.");
 				codes.put("410", "The checkout session expired or is already used.");
 				if (write) {
 					codes.put("409", "No active gateway available for the tenant.");
 					codes.put("422", "A tenant limit was exceeded.");
+					if (path.endsWith("/pay")) {
+						codes.put("502", "The payment provider could not create the payment link; the transaction was failed. "
+								+ "Retry with a new checkout session after `Retry-After` seconds.");
+					}
 				}
 			}
 			case "auth" -> {
@@ -103,6 +108,8 @@ class ProblemResponsesCustomizer implements OpenApiCustomizer {
 				}
 			}
 		}
+		// Every documented operation reads the database (auth filters included), so each can answer the outage 503.
+		codes.put("503", "The service is temporarily unavailable. Please retry.");
 		return codes;
 	}
 
@@ -125,8 +132,14 @@ class ProblemResponsesCustomizer implements OpenApiCustomizer {
 			return;
 		}
 		Schema<?> ref = new Schema<>().$ref("#/components/schemas/ProblemDetail");
-		op.getResponses().addApiResponse(code, new ApiResponse().description(description)
-				.content(new Content().addMediaType(PROBLEM_JSON, new MediaType().schema(ref))));
+		ApiResponse response = new ApiResponse().description(description)
+				.content(new Content().addMediaType(PROBLEM_JSON, new MediaType().schema(ref)));
+		if ("503".equals(code) || "502".equals(code)) {
+			response.addHeaderObject("Retry-After", new Header()
+					.description("Seconds to wait before retrying.")
+					.schema(new IntegerSchema().example("502".equals(code) ? 10 : 5)));
+		}
+		op.getResponses().addApiResponse(code, response);
 	}
 
 	private Schema<?> problemDetail() {

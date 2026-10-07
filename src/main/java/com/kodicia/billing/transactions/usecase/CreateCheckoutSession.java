@@ -17,8 +17,8 @@ public class CreateCheckoutSession {
 		this.idempotent = idempotent;
 	}
 
-	public CheckoutSessionService.Created execute(Long tenantId, CreateCheckoutSessionRequest request) {
-		return service.create(tenantId, request.externalId(), request.amount(), request.description(),
+	public CheckoutSessionService.Created execute(Long tenantId, Long apiKeyId, CreateCheckoutSessionRequest request) {
+		return service.create(tenantId, apiKeyId, request.externalId(), request.amount(), request.description(),
 				request.gatewayCode(), request.metadata(), request.effectiveExpiresInSeconds());
 	}
 
@@ -26,11 +26,11 @@ public class CreateCheckoutSession {
 	 * Without a key: the plain creation. With an {@code Idempotency-Key} (validated here): create once per
 	 * (tenant, key) and replay the original result afterwards.
 	 */
-	public IdempotentCheckoutSessions.Result execute(Long tenantId, CreateCheckoutSessionRequest request,
+	public IdempotentCheckoutSessions.Result execute(Long tenantId, Long apiKeyId, CreateCheckoutSessionRequest request,
 			String idempotencyKey) {
 		if (idempotencyKey == null) {
-			return new IdempotentCheckoutSessions.Result(execute(tenantId, request), false);
+			return new IdempotentCheckoutSessions.Result(execute(tenantId, apiKeyId, request), false);
 		}
-		return idempotent.createOrReplay(tenantId, IdempotencyKeys.validate(idempotencyKey), request);
+		return idempotent.createOrReplay(tenantId, apiKeyId, IdempotencyKeys.validate(idempotencyKey), request);
 	}
 }

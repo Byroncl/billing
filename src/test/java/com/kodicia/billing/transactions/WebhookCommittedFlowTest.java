@@ -88,7 +88,7 @@ public class WebhookCommittedFlowTest extends TransactionsTestSupport {
 
 	private Transaction payAndReload() throws Exception {
 		Seeded s = seedOpenSession(merchant, "15.00");
-		mvc.perform(post("/api/v1/checkout/session/pay").header(TOKEN_HEADER, s.token())).andExpect(status().isOk())
+		mvc.perform(post("/api/v1/checkout/session/pay").headers(widgetHeaders(s.token()))).andExpect(status().isOk())
 				.andExpect(jsonPath("$.status").value("PENDING"));
 		return transactions.findAll().stream().filter(t -> t.getTenantId().equals(merchant.tenant().getId()))
 				.findFirst().orElseThrow();

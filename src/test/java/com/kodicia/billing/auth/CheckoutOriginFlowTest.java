@@ -45,6 +45,7 @@ class CheckoutOriginFlowTest {
 
 	static final String PATH = "/api/v1/checkout/origin-probe";
 	static final String HEADER = "X-Checkout-Token";
+	static final String PUBLIC_HEADER = "X-Public-Key";
 	static final String SHOP = "https://shop.example.com";
 	static final String EVIL = "https://evil.example.net";
 
@@ -68,6 +69,12 @@ class CheckoutOriginFlowTest {
 			return new FakeLookup();
 		}
 
+		@Bean
+		@Primary
+		FakePublicKeys originFakePublicKeys() {
+			return new FakePublicKeys();
+		}
+
 		@RestController
 		static class ProbeController {
 
@@ -84,6 +91,8 @@ class CheckoutOriginFlowTest {
 	TenantRepository tenants;
 	@Autowired
 	FakeLookup lookup;
+	@Autowired
+	FakePublicKeys publicKeys;
 
 	Tenant tenantA;
 	Tenant tenantB;
@@ -94,6 +103,7 @@ class CheckoutOriginFlowTest {
 	void seed() {
 		lookup.byHash.clear();
 		lookup.lookups.clear();
+		publicKeys.clear();
 		tenantA = newTenant();
 		tenantB = newTenant();
 		session(tokenA, tenantA, CheckoutSessionAccess.State.OPEN, Instant.now().plus(10, ChronoUnit.MINUTES));
@@ -106,8 +116,15 @@ class CheckoutOriginFlowTest {
 	}
 
 	private void session(String token, Tenant tenant, CheckoutSessionAccess.State state, Instant expiresAt) {
-		lookup.byHash.put(ApiKeySecrets.hash(token),
-				new CheckoutSessionAccess(tenant.getId() + 1000, UUID.randomUUID(), tenant.getId(), state, expiresAt));
+		Long apiKeyId = tenant.getId() + 2000;
+		lookup.byHash.put(ApiKeySecrets.hash(token), new CheckoutSessionAccess(tenant.getId() + 1000, UUID.randomUUID(),
+				tenant.getId(), state, expiresAt, null, apiKeyId));
+		publicKeys.register(publicKeyOf(token), apiKeyId, tenant.getId());
+	}
+
+	/** The fake public key registered for the session of {@code token}. */
+	private static String publicKeyOf(String token) {
+		return "kod_pk_for_" + token;
 	}
 
 	private void setOrigins(Tenant tenant, String jsonArray) throws Exception {
@@ -118,7 +135,7 @@ class CheckoutOriginFlowTest {
 	private ResultActions call(String token, String origin) throws Exception {
 		MockHttpServletRequestBuilder req = get(PATH);
 		if (token != null) {
-			req = req.header(HEADER, token);
+			req = req.header(HEADER, token).header(PUBLIC_HEADER, publicKeyOf(token));
 		}
 		if (origin != null) {
 			req = req.header("Origin", origin);
@@ -139,12 +156,12 @@ class CheckoutOriginFlowTest {
 		for (String origin : new String[] { SHOP, EVIL, "http://localhost:3000" }) {
 			ResultActions r = mvc.perform(options(PATH).header("Origin", origin)
 					.header("Access-Control-Request-Method", "POST")
-					.header("Access-Control-Request-Headers", "x-checkout-token,content-type"))
+					.header("Access-Control-Request-Headers", "x-checkout-token,x-public-key,content-type"))
 					.andExpect(status().isNoContent());
 			var response = r.andReturn().getResponse();
 			assertThat(response.getHeader("Access-Control-Allow-Origin")).isEqualTo(origin);
 			assertThat(response.getHeader("Access-Control-Allow-Methods")).isEqualTo("GET, POST, OPTIONS");
-			assertThat(response.getHeader("Access-Control-Allow-Headers")).isEqualTo("X-Checkout-Token, Content-Type");
+			assertThat(response.getHeader("Access-Control-Allow-Headers")).isEqualTo("X-Checkout-Token, X-Public-Key, Content-Type");
 			assertThat(response.getHeader("Access-Control-Max-Age")).isEqualTo("600");
 			assertThat(response.getHeaders("Vary")).contains("Origin");
 			assertThat(response.getHeader("Access-Control-Allow-Credentials")).isNull();
@@ -247,7 +264,8 @@ class CheckoutOriginFlowTest {
 	void repeatedOriginHeadersAreRejected() throws Exception {
 		setOrigins(tenantA, "[\"" + SHOP + "\"]");
 
-		mvc.perform(get(PATH).header(HEADER, tokenA).header("Origin", SHOP).header("Origin", SHOP))
+		mvc.perform(get(PATH).header(HEADER, tokenA).header(PUBLIC_HEADER, publicKeyOf(tokenA)).header("Origin", SHOP)
+				.header("Origin", SHOP))
 				.andExpect(status().isForbidden());
 	}
 
@@ -291,6 +309,23 @@ class CheckoutOriginFlowTest {
 
 		call(expired, EVIL).andExpect(status().isForbidden());
 		call(expired, SHOP).andExpect(status().isGone());
+	}
+
+	@Test
+	void aWrongPublicKeyIs401BeforeTheOriginIsEvaluatedAndCarriesNoCorsHeaders() throws Exception {
+		setOrigins(tenantA, "[\"" + SHOP + "\"]");
+		String expired = "chk_expired_" + UUID.randomUUID();
+		session(expired, tenantA, CheckoutSessionAccess.State.OPEN, Instant.now().minusSeconds(5));
+
+		// Tenant B's key with tenant A's token: neither the origin (403) nor the state (410) is ever reached.
+		for (String origin : new String[] { SHOP, EVIL }) {
+			ResultActions r = mvc.perform(get(PATH).header(HEADER, tokenA).header(PUBLIC_HEADER, publicKeyOf(tokenB))
+					.header("Origin", origin)).andExpect(status().isUnauthorized());
+			assertNoCorsHeaders(r);
+			assertThat(r.andReturn().getResponse().getHeaders("Vary")).doesNotContain("Origin");
+		}
+		mvc.perform(get(PATH).header(HEADER, expired).header(PUBLIC_HEADER, publicKeyOf(tokenB)).header("Origin", SHOP))
+				.andExpect(status().isUnauthorized());
 	}
 
 	// ---- merchant API ----

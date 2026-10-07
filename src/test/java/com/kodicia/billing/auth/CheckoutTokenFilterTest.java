@@ -37,6 +37,9 @@ class CheckoutTokenFilterTest {
 	static final String HEADER = "X-Checkout-Token";
 	static final String PATH = "/api/v1/checkout/ping";
 	static final String TOKEN = "chk_super-secret-token-value";
+	static final String PUBLIC_HEADER = "X-Public-Key";
+	static final String PUBLIC_KEY = "kod_pk_filterTestPublicKey0001";
+	static final Long API_KEY_ID = 11L;
 
 	static class FakeLookup implements CheckoutSessionLookup {
 		final Map<String, CheckoutSessionAccess> byHash = new HashMap<>();
@@ -58,6 +61,12 @@ class CheckoutTokenFilterTest {
 			return new FakeLookup();
 		}
 
+		@Bean
+		@org.springframework.context.annotation.Primary
+		FakePublicKeys fakePublicKeys() {
+			return new FakePublicKeys();
+		}
+
 		@RestController
 		static class ProbeController {
 
@@ -72,23 +81,34 @@ class CheckoutTokenFilterTest {
 	MockMvc mvc;
 	@Autowired
 	FakeLookup lookup;
+	@Autowired
+	FakePublicKeys publicKeys;
 
 	@BeforeEach
 	void reset() {
 		lookup.byHash.clear();
 		lookup.lookups.clear();
+		publicKeys.clear();
 	}
 
 	private CheckoutSessionAccess session(CheckoutSessionAccess.State state, Instant expiresAt) {
-		CheckoutSessionAccess s = new CheckoutSessionAccess(1L, UUID.randomUUID(), 7L, state, expiresAt);
+		CheckoutSessionAccess s = new CheckoutSessionAccess(1L, UUID.randomUUID(), 7L, state, expiresAt, null, API_KEY_ID);
 		lookup.byHash.put(ApiKeySecrets.hash(TOKEN), s);
+		publicKeys.register(PUBLIC_KEY, API_KEY_ID, 7L);
 		return s;
 	}
 
 	private ResultActions call(String token) throws Exception {
+		return call(token, PUBLIC_KEY);
+	}
+
+	private ResultActions call(String token, String publicKey) throws Exception {
 		var req = get(PATH);
 		if (token != null) {
 			req = req.header(HEADER, token);
+		}
+		if (publicKey != null) {
+			req = req.header(PUBLIC_HEADER, publicKey);
 		}
 		return mvc.perform(req);
 	}
@@ -120,6 +140,29 @@ class CheckoutTokenFilterTest {
 	void openUnexpiredSessionPassesAndExposesIt() throws Exception {
 		CheckoutSessionAccess s = session(CheckoutSessionAccess.State.OPEN, Instant.now().plus(5, ChronoUnit.MINUTES));
 		call(TOKEN).andExpect(status().isOk()).andExpect(content().string(s.publicId().toString()));
+	}
+
+	@Test
+	void missingPublicKeyIs401WithoutAnyLookup() throws Exception {
+		session(CheckoutSessionAccess.State.OPEN, Instant.now().plus(5, ChronoUnit.MINUTES));
+		assertProblem(call(TOKEN, null), 401);
+		assertProblem(call(TOKEN, " "), 401);
+		assertThat(lookup.lookups).isEmpty();
+		assertThat(publicKeys.lookups).isEmpty();
+	}
+
+	@Test
+	void unknownPublicKeyIs401() throws Exception {
+		session(CheckoutSessionAccess.State.OPEN, Instant.now().plus(5, ChronoUnit.MINUTES));
+		assertProblem(call(TOKEN, "kod_pk_someoneElsesKey0000000"), 401);
+		assertThat(publicKeys.lookups).containsExactly("kod_pk_someoneElsesKey0000000");
+	}
+
+	@Test
+	void publicKeyOfAnotherApiKeyIs401() throws Exception {
+		session(CheckoutSessionAccess.State.OPEN, Instant.now().plus(5, ChronoUnit.MINUTES));
+		publicKeys.register(PUBLIC_KEY, API_KEY_ID + 1, 7L);
+		assertProblem(call(TOKEN), 401);
 	}
 
 	@Test

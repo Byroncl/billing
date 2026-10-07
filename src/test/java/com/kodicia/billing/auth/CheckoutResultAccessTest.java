@@ -26,29 +26,37 @@ class CheckoutResultAccessTest {
 
 	static final String RESULT = "/api/v1/checkout/session/result";
 	static final String TOKEN = "chk_result-secret-token";
+	static final String PUBLIC_KEY = "kod_pk_resultAccessTestKey0001";
+	static final Long API_KEY_ID = 21L;
 	static final String SHOP = "https://shop.example.com";
 	static final Instant NOW = Instant.parse("2026-05-01T12:00:00Z");
 	static final Duration WINDOW = Duration.ofMinutes(30);
 
 	private final Map<String, CheckoutSessionAccess> byHash = new HashMap<>();
+	private final FakePublicKeys publicKeys = new FakePublicKeys();
 	private CheckoutTokenFilter filter;
 
 	@BeforeEach
 	void setUp() {
 		byHash.clear();
+		publicKeys.clear();
+		publicKeys.register(PUBLIC_KEY, API_KEY_ID, 7L);
 		filter = filterWith(WINDOW);
 	}
 
 	private CheckoutTokenFilter filterWith(Duration window) {
 		CheckoutSessionLookup lookup = hash -> Optional.ofNullable(byHash.get(hash));
 		CheckoutOriginPolicy policy = (tenantId, origin) -> tenantId == 7L && SHOP.equalsIgnoreCase(origin);
-		StaticListableBeanFactory beans = new StaticListableBeanFactory(Map.of("lookup", lookup, "policy", policy));
+		StaticListableBeanFactory beans = new StaticListableBeanFactory(
+				Map.of("lookup", lookup, "policy", policy, "publicKeys", publicKeys));
 		return new CheckoutTokenFilter(beans.getBeanProvider(CheckoutSessionLookup.class),
-				beans.getBeanProvider(CheckoutOriginPolicy.class), window, Clock.fixed(NOW, ZoneOffset.UTC));
+				beans.getBeanProvider(PublicKeyLookup.class), beans.getBeanProvider(CheckoutOriginPolicy.class), window,
+				Clock.fixed(NOW, ZoneOffset.UTC));
 	}
 
 	private CheckoutSessionAccess session(CheckoutSessionAccess.State state, Instant expiresAt, Instant completedAt) {
-		CheckoutSessionAccess s = new CheckoutSessionAccess(1L, UUID.randomUUID(), 7L, state, expiresAt, completedAt);
+		CheckoutSessionAccess s = new CheckoutSessionAccess(1L, UUID.randomUUID(), 7L, state, expiresAt, completedAt,
+				API_KEY_ID);
 		byHash.put(ApiKeySecrets.hash(TOKEN), s);
 		return s;
 	}
@@ -64,6 +72,7 @@ class CheckoutResultAccessTest {
 		MockHttpServletRequest request = new MockHttpServletRequest(method, uri);
 		if (token != null) {
 			request.addHeader(CheckoutTokenFilter.HEADER, token);
+			request.addHeader(CheckoutTokenFilter.PUBLIC_KEY_HEADER, PUBLIC_KEY);
 		}
 		if (origin != null) {
 			request.addHeader("Origin", origin);
@@ -173,6 +182,19 @@ class CheckoutResultAccessTest {
 	}
 
 	@Test
+	void theResultPathStillNeedsTheCreatingKeysPublicKeyInsideTheWindow() throws Exception {
+		completed(Duration.ofMinutes(1));
+		publicKeys.byKey.put(PUBLIC_KEY, new PublicKeyAccess(API_KEY_ID, 7L, false, null, true));
+		Outcome deactivated = get(RESULT);
+		assertThat(deactivated.status()).isEqualTo(401);
+		assertThat(deactivated.chainCalled()).isFalse();
+		publicKeys.register(PUBLIC_KEY, API_KEY_ID + 1, 7L);
+		assertThat(get(RESULT).status()).isEqualTo(401);
+		publicKeys.register(PUBLIC_KEY, API_KEY_ID, 7L);
+		assertThat(get(RESULT).chainCalled()).isTrue();
+	}
+
+	@Test
 	void foreignOriginIs403EvenInsideTheWindowWithoutCorsHeaders() throws Exception {
 		completed(Duration.ofMinutes(1));
 		Outcome o = run("GET", RESULT, TOKEN, "https://evil.example.net");
@@ -197,6 +219,7 @@ class CheckoutResultAccessTest {
 		completed(Duration.ofMinutes(1));
 		MockHttpServletRequest request = new MockHttpServletRequest("GET", RESULT);
 		request.addHeader(CheckoutTokenFilter.HEADER, TOKEN);
+		request.addHeader(CheckoutTokenFilter.PUBLIC_KEY_HEADER, PUBLIC_KEY);
 		request.addHeader("Origin", SHOP);
 		request.addHeader("Origin", SHOP);
 		MockHttpServletResponse response = new MockHttpServletResponse();
@@ -267,6 +290,7 @@ class CheckoutResultAccessTest {
 		MockHttpServletRequest request = new MockHttpServletRequest("GET", RESULT);
 		request.setQueryString("a=/pay");
 		request.addHeader(CheckoutTokenFilter.HEADER, TOKEN);
+		request.addHeader(CheckoutTokenFilter.PUBLIC_KEY_HEADER, PUBLIC_KEY);
 		MockHttpServletResponse response = new MockHttpServletResponse();
 		MockFilterChain chain = new MockFilterChain();
 		filter.doFilter(request, response, chain);
@@ -279,6 +303,7 @@ class CheckoutResultAccessTest {
 		MockHttpServletRequest request = new MockHttpServletRequest("GET", "/app" + RESULT);
 		request.setContextPath("/app");
 		request.addHeader(CheckoutTokenFilter.HEADER, TOKEN);
+		request.addHeader(CheckoutTokenFilter.PUBLIC_KEY_HEADER, PUBLIC_KEY);
 		MockHttpServletResponse response = new MockHttpServletResponse();
 		MockFilterChain chain = new MockFilterChain();
 		filter.doFilter(request, response, chain);

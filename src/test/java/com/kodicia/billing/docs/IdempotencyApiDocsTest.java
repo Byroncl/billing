@@ -53,6 +53,20 @@ class IdempotencyApiDocsTest {
 	}
 
 	@Test
+	void theIdempotencyScopeIsDocumentedAsPerApiKeyEverywhere() throws Exception {
+		JsonNode doc = merchant();
+		JsonNode op = doc.at(CREATE);
+		assertThat(op.path("description").asString()).containsIgnoringCase("scoped per API key");
+		assertThat(idempotencyParameter(op).path("description").asString())
+				.containsIgnoringCase("scoped to the API key that sends them").containsIgnoringCase("independent")
+				.doesNotContainIgnoringCase("scoped to your tenant");
+		assertThat(op.at("/responses/409/description").asString()).containsIgnoringCase("same API key");
+		assertThat(op.at("/responses/422/description").asString()).containsIgnoringCase("same API key");
+		assertThat(doc.at("/info/description").asString()).containsIgnoringCase("scoped per API key")
+				.doesNotContainIgnoringCase("keeps the original key");
+	}
+
+	@Test
 	void createdResponseDocumentsTheReplayHeaderAndTheBodyStillCarriesTheToken() throws Exception {
 		JsonNode created = merchant().at(CREATE + "/responses/201");
 		assertThat(created.at("/headers/Idempotent-Replayed").isMissingNode()).isFalse();

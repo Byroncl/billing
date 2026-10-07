@@ -6,6 +6,8 @@ import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.info.Info;
 import io.swagger.v3.oas.models.security.SecurityRequirement;
 import io.swagger.v3.oas.models.security.SecurityScheme;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import org.springdoc.core.customizers.OpenApiCustomizer;
 import org.springdoc.core.models.GroupedOpenApi;
 import org.springframework.beans.factory.annotation.Value;
@@ -21,6 +23,7 @@ class OpenApiConfig {
 
 	static final String API_KEY_AUTH = "ApiKeyAuth";
 	static final String CHECKOUT_TOKEN = "CheckoutToken";
+	static final String PUBLIC_KEY = "PublicKey";
 	static final String BEARER_AUTH = "BearerAuth";
 
 	private static final String TITLE = "Kodicia Billing API";
@@ -43,9 +46,9 @@ class OpenApiConfig {
 						+ "Tokens are short-lived; deactivating or blocking a platform user cuts it off immediately.",
 				PlatformAuthenticationFilter.PROTECTED_PREFIXES.stream().map(prefix -> prefix + "/**")
 						.toArray(String[]::new),
-				BEARER_AUTH,
-				new SecurityScheme().type(SecurityScheme.Type.HTTP).scheme("bearer").bearerFormat("JWT")
-						.description("Short-lived platform access token returned by `POST /api/v1/auth/platform/login`."));
+				schemes(BEARER_AUTH,
+						new SecurityScheme().type(SecurityScheme.Type.HTTP).scheme("bearer").bearerFormat("JWT")
+								.description("Short-lived platform access token returned by `POST /api/v1/auth/platform/login`.")));
 	}
 
 	/** Public: the login endpoints that hand out the bearer tokens. */
@@ -54,38 +57,65 @@ class OpenApiConfig {
 		return group("auth", "Auth API",
 				"Login endpoints (public, no token needed). A successful login returns a short-lived bearer token. "
 						+ "Platform tokens open the Admin API; tenant tokens are issued but nothing consumes them yet.",
-				new String[] { "/api/v1/auth/**" }, null, null);
+				new String[] { "/api/v1/auth/**" }, Map.of());
 	}
 
 	@Bean
 	GroupedOpenApi merchantApi() {
 		return group("merchant", "Merchant API",
 				"For tenants' backends. Authenticate with the secret key in the `X-API-Key` header.\n\n"
+						+ "**Key pair:** every API key has a secret key (`kod_...`, shown only once when the key is created; keep it on "
+						+ "your server) and a paired public key (`kod_pk_...`, readable any time from the admin API). The public key "
+						+ "is NOT a secret: it is meant for the browser, where anyone can read it. The protection of the widget is the "
+						+ "one-time session token, your allowed origins and the secret key that is needed to create sessions. What the "
+						+ "public key adds is identification: the widget must send it in `X-Public-Key`, it must belong to the key "
+						+ "that created the session, and deactivating or expiring a key kills its in-flight sessions. The public key "
+						+ "can be rotated without touching the secret.\n\n"
 						+ "**Checkout flow:** your backend creates a checkout session with the secret key and receives a one-time "
-						+ "`token` (returned only once). Your frontend hands that token to the widget, which pays the session "
-						+ "with the `X-Checkout-Token` header (see the Widget API). Afterwards read the session or its "
+						+ "`token` (returned only once). The session remembers which API key created it. `Idempotency-Key` is scoped per API key: only "
+						+ "a retry by the same key replays the original session, and another key of your tenant using the same string "
+						+ "creates its own. Your frontend hands the token and your public key to the widget, which pays the session with "
+						+ "the `X-Checkout-Token` and `X-Public-Key` headers (see the Widget API). Afterwards read the session or its "
 						+ "transaction with this API.",
-				new String[] { "/api/v1/merchant/**" }, API_KEY_AUTH,
-				new SecurityScheme().type(SecurityScheme.Type.APIKEY).in(SecurityScheme.In.HEADER).name("X-API-Key")
-						.description("Tenant secret API key, e.g. `kod_EXAMPLE...`. Scopes limit what each key can do."));
+				new String[] { "/api/v1/merchant/**" },
+				schemes(API_KEY_AUTH, new SecurityScheme().type(SecurityScheme.Type.APIKEY).in(SecurityScheme.In.HEADER)
+						.name("X-API-Key")
+						.description("Tenant secret API key, e.g. `kod_EXAMPLE...`. Scopes limit what each key can do.")));
 	}
 
 	@Bean
 	GroupedOpenApi widgetApi() {
 		return group("widget", "Widget API",
-				"Used by the checkout widget in the customer's browser. Authenticate with the one-time session token in "
-						+ "the `X-Checkout-Token` header; the session is derived from the token. The request origin must "
-						+ "be allowed by the tenant's settings.",
-				new String[] { "/api/v1/checkout/**" }, CHECKOUT_TOKEN,
-				new SecurityScheme().type(SecurityScheme.Type.APIKEY).in(SecurityScheme.In.HEADER)
-						.name("X-Checkout-Token").description("One-time checkout session token returned when the session is created."));
+				"Used by the checkout widget in the customer's browser. EVERY request needs BOTH headers: the one-time session "
+						+ "token in `X-Checkout-Token` (the session is derived from it) and the public key of the API key that created "
+						+ "the session in `X-Public-Key`. A missing, wrong or mismatched public key, a deactivated or expired key and a "
+						+ "blocked tenant all answer the same generic 401 as a bad token, so nothing reveals which part failed. The "
+						+ "public key is not a secret (see the Merchant API for what it does and does not protect). The request "
+						+ "origin must be allowed by the tenant's settings.",
+				new String[] { "/api/v1/checkout/**" }, widgetSchemes());
 	}
 
-	private GroupedOpenApi group(String name, String displayName, String description, String[] paths, String schemeName,
-			SecurityScheme scheme) {
+	private static Map<String, SecurityScheme> schemes(String name, SecurityScheme scheme) {
+		return Map.of(name, scheme);
+	}
+
+	private static Map<String, SecurityScheme> widgetSchemes() {
+		Map<String, SecurityScheme> schemes = new LinkedHashMap<>();
+		schemes.put(CHECKOUT_TOKEN, new SecurityScheme().type(SecurityScheme.Type.APIKEY).in(SecurityScheme.In.HEADER)
+				.name("X-Checkout-Token")
+				.description("One-time checkout session token returned when the session is created."));
+		schemes.put(PUBLIC_KEY, new SecurityScheme().type(SecurityScheme.Type.APIKEY).in(SecurityScheme.In.HEADER)
+				.name("X-Public-Key")
+				.description("Public key (`kod_pk_...`) of the API key that created the session. It is not a secret: it "
+						+ "identifies the integration, it does not authenticate it on its own."));
+		return schemes;
+	}
+
+	private GroupedOpenApi group(String name, String displayName, String description, String[] paths,
+			Map<String, SecurityScheme> schemes) {
 		return GroupedOpenApi.builder().group(name).displayName(displayName).pathsToMatch(paths)
 				.addOpenApiCustomizer(info(description))
-				.addOpenApiCustomizer(security(schemeName, scheme))
+				.addOpenApiCustomizer(security(schemes))
 				.addOpenApiCustomizer(new ProblemResponsesCustomizer(name)).build();
 	}
 
@@ -93,16 +123,18 @@ class OpenApiConfig {
 		return (OpenAPI api) -> api.info(new Info().title(TITLE).version(version).description(INTRO + "\n\n" + description));
 	}
 
-	private OpenApiCustomizer security(String schemeName, SecurityScheme scheme) {
+	/** One security requirement naming ALL the schemes (OpenAPI: every scheme inside one requirement is needed). */
+	private OpenApiCustomizer security(Map<String, SecurityScheme> schemes) {
 		return (OpenAPI api) -> {
-			if (schemeName == null) {
+			if (schemes.isEmpty()) {
 				return;
 			}
 			if (api.getComponents() == null) {
 				api.components(new Components());
 			}
-			api.getComponents().addSecuritySchemes(schemeName, scheme);
-			SecurityRequirement requirement = new SecurityRequirement().addList(schemeName);
+			schemes.forEach((name, scheme) -> api.getComponents().addSecuritySchemes(name, scheme));
+			SecurityRequirement requirement = new SecurityRequirement();
+			schemes.keySet().forEach(requirement::addList);
 			if (api.getPaths() != null) {
 				api.getPaths().values().forEach(item -> item.readOperations().forEach(op -> op.addSecurityItem(requirement)));
 			}

@@ -1,5 +1,6 @@
 package com.kodicia.billing.transactions.adapter;
 
+import java.time.Duration;
 import java.util.Optional;
 
 /**
@@ -25,5 +26,26 @@ public interface PaymentGatewayAdapter {
 	 */
 	default Optional<ChargeResult> queryStatus(ChargeQuery query) {
 		return Optional.empty();
+	}
+
+	/** The collection flow of this gateway; {@link GatewayFlow#SERVER_CHARGE} (today's behaviour) unless overridden. */
+	default GatewayFlow flow() {
+		return GatewayFlow.SERVER_CHARGE;
+	}
+
+	/** How long a link created by {@link #initiate} stays valid (LINK adapters only). */
+	default Duration linkTtl() {
+		return Duration.ofHours(1);
+	}
+
+	/**
+	 * LINK adapters only: creates the payment link, called AFTER the pay transaction committed and outside any
+	 * database transaction. Throwing means the link could not be created (the transaction is then failed).
+	 * For LINK adapters {@link #queryStatus} is called with the transaction's gateway client ref (see
+	 * {@link InitiationRequest#clientRef()}) as {@link ChargeQuery#idempotencyKey()}: an empty result means "keep
+	 * waiting", a thrown exception a transient failure, and neither ever settles the transaction by itself.
+	 */
+	default InitiationResult initiate(InitiationRequest request) {
+		throw new UnsupportedOperationException("This gateway does not create payment links");
 	}
 }

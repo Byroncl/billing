@@ -132,6 +132,108 @@ public class IdempotencyKeyApiTest extends TransactionsTestSupport {
 		assertThat(sessions.count()).isEqualTo(2);
 	}
 
+	private Merchant second(Merchant m) {
+		return siblingKey(m, ApiKeyScope.TRANSACTIONS_CREATE, ApiKeyScope.TRANSACTIONS_READ);
+	}
+
+	@Test
+	void theSameKeyFromTwoApiKeysOfOneTenantCreatesTwoIndependentSessions() throws Exception {
+		Merchant a = creator();
+		Merchant b = second(a);
+		MvcResult ra = create(a, "shared", body(a.code(), "10")).andExpect(status().isCreated())
+				.andExpect(header().doesNotExist(REPLAYED)).andReturn();
+		MvcResult rb = create(b, "shared", body(b.code(), "10")).andExpect(status().isCreated())
+				.andExpect(header().doesNotExist(REPLAYED)).andReturn();
+
+		assertThat(json(rb).get("token").asString()).isNotEqualTo(json(ra).get("token").asString());
+		assertThat(json(rb).get("publicId").asString()).isNotEqualTo(json(ra).get("publicId").asString());
+		assertThat(sessions.count()).isEqualTo(2);
+		assertThat(jdbc.queryForObject("select count(*) from idempotency_keys", Integer.class)).isEqualTo(2);
+		assertThat(jdbc.queryForList("select api_key_id from idempotency_keys", Long.class))
+				.containsExactlyInAnyOrder(a.key().getId(), b.key().getId());
+		// Each session remembers its own creating key.
+		assertThat(jdbc.queryForObject("select api_key_id from checkout_sessions where public_id = ?", Long.class,
+				java.util.UUID.fromString(json(rb).get("publicId").asString()))).isEqualTo(b.key().getId());
+	}
+
+	@Test
+	void aReplayOnlyMatchesTheSameApiKey() throws Exception {
+		Merchant a = creator();
+		Merchant b = second(a);
+		JsonNode originalA = json(create(a, "shared", body(a.code(), "10")).andReturn());
+		JsonNode originalB = json(create(b, "shared", body(b.code(), "10")).andReturn());
+
+		// B replays B's own session, never A's; and A, after B used the same string, still gets A's original.
+		JsonNode replayB = json(create(b, "shared", body(b.code(), "10")).andExpect(status().isCreated())
+				.andExpect(header().string(REPLAYED, "true")).andReturn());
+		JsonNode replayA = json(create(a, "shared", body(a.code(), "10")).andExpect(status().isCreated())
+				.andExpect(header().string(REPLAYED, "true")).andReturn());
+		assertThat(replayB.get("token").asString()).isEqualTo(originalB.get("token").asString());
+		assertThat(replayB.get("publicId").asString()).isEqualTo(originalB.get("publicId").asString());
+		assertThat(replayA.get("token").asString()).isEqualTo(originalA.get("token").asString());
+		assertThat(replayA.get("publicId").asString()).isEqualTo(originalA.get("publicId").asString());
+		assertThat(sessions.count()).isEqualTo(2);
+	}
+
+	@Test
+	void theBodyMismatchIsJudgedPerApiKey() throws Exception {
+		Merchant a = creator();
+		Merchant b = second(a);
+		create(a, "shared", body(a.code(), "10")).andExpect(status().isCreated());
+		// Another key may use the same string with ANY body: it is a fresh key for it, not a 422.
+		create(b, "shared", body(b.code(), "99")).andExpect(status().isCreated())
+				.andExpect(header().doesNotExist(REPLAYED));
+		// Within one key the 422 still applies, against that key's own record.
+		create(b, "shared", body(b.code(), "10")).andExpect(status().isUnprocessableEntity());
+		create(a, "shared", body(a.code(), "99")).andExpect(status().isUnprocessableEntity());
+		create(a, "shared", body(a.code(), "10")).andExpect(header().string(REPLAYED, "true"));
+		create(b, "shared", body(b.code(), "99")).andExpect(header().string(REPLAYED, "true"));
+		assertThat(sessions.count()).isEqualTo(2);
+	}
+
+	@Test
+	void expiryOfOneApiKeysRecordDoesNotTouchTheOthers() throws Exception {
+		Merchant a = creator();
+		Merchant b = second(a);
+		String tokenA = json(create(a, "shared", body(a.code(), "10")).andReturn()).get("token").asString();
+		String tokenB = json(create(b, "shared", body(b.code(), "10")).andReturn()).get("token").asString();
+		jdbc.update("update idempotency_keys set expires_at = ? where api_key_id = ?",
+				Timestamp.from(Instant.now().minusSeconds(5)), a.key().getId());
+
+		// A's expired record is absent (new session), B's live one still replays.
+		MvcResult freshA = create(a, "shared", body(a.code(), "10")).andExpect(status().isCreated())
+				.andExpect(header().doesNotExist(REPLAYED)).andReturn();
+		assertThat(json(freshA).get("token").asString()).isNotEqualTo(tokenA);
+		MvcResult replayB = create(b, "shared", body(b.code(), "10")).andExpect(header().string(REPLAYED, "true"))
+				.andReturn();
+		assertThat(json(replayB).get("token").asString()).isEqualTo(tokenB);
+		assertThat(jdbc.queryForObject("select count(*) from idempotency_keys", Integer.class)).isEqualTo(2);
+	}
+
+	@Test
+	void theKeyRowStoresTheCreatingApiKeyAndTheDatabaseRejectsASecondRowForTheSamePair() throws Exception {
+		Merchant a = creator();
+		create(a, "dup", body(a.code(), "10")).andExpect(status().isCreated());
+		Long sessionId = jdbc.queryForObject("select id from checkout_sessions", Long.class);
+		assertThat(jdbc.queryForObject("select api_key_id from idempotency_keys where idem_key = 'dup'", Long.class))
+				.isEqualTo(a.key().getId());
+		org.assertj.core.api.Assertions.assertThatThrownBy(() -> jdbc.update(
+				"insert into idempotency_keys (tenant_id, api_key_id, idem_key, request_hash, checkout_session_id, "
+						+ "token_encrypted, created_at, expires_at) values (?, ?, 'dup', ?, ?, 'x', ?, ?)",
+				a.tenant().getId(), a.key().getId(), "0".repeat(64), sessionId, Timestamp.from(Instant.now()),
+				Timestamp.from(Instant.now().plusSeconds(60))))
+				.isInstanceOf(org.springframework.dao.DuplicateKeyException.class);
+	}
+
+	@Test
+	void withoutTheHeaderASecondKeyChangesNothing() throws Exception {
+		Merchant a = creator();
+		Merchant b = second(a);
+		create(a, null, body(a.code(), "10")).andExpect(status().isCreated()).andExpect(header().doesNotExist(REPLAYED));
+		create(b, null, body(b.code(), "10")).andExpect(status().isCreated()).andExpect(header().doesNotExist(REPLAYED));
+		assertThat(jdbc.queryForObject("select count(*) from idempotency_keys", Integer.class)).isZero();
+	}
+
 	@Test
 	void anExpiredKeyIsTreatedAsAbsentAndItsRowIsReplaced() throws Exception {
 		Merchant m = creator();

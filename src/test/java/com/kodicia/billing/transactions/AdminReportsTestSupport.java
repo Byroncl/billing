@@ -59,10 +59,10 @@ public abstract class AdminReportsTestSupport extends ReportsTestSupport {
 		Tenant tenant = tenants.saveAndFlush(
 				Tenant.create(name, "t-" + UUID.randomUUID(), null, null, UUID.randomUUID() + "@t.com"));
 		ApiKeySecrets.GeneratedSecret g = new ApiKeySecrets().generate();
-		keys.saveAndFlush(ApiKey.create(tenant.getId(), "key", Set.of(ApiKeyScope.TRANSACTIONS_READ), null,
-				g.prefix(), g.hash()));
+		ApiKey key = keys.saveAndFlush(ApiKey.create(tenant.getId(), "key", Set.of(ApiKeyScope.TRANSACTIONS_READ), null,
+				g.prefix(), g.hash(), Set.of(), new ApiKeySecrets().generatePublicKey()));
 		Gateway gateway = newGateway();
-		return new Merchant(tenant, g.secret(), gateway, enable(tenant, gateway));
+		return new Merchant(tenant, g.secret(), gateway, enable(tenant, gateway), key);
 	}
 
 	/** {@code n} transactions of the same status and amount at {@code at}. */

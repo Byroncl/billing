@@ -10,7 +10,7 @@ import org.springframework.data.repository.query.Param;
 
 public interface IdempotencyKeyRepository extends JpaRepository<IdempotencyKey, Long> {
 
-	Optional<IdempotencyKey> findByTenantIdAndIdemKey(Long tenantId, String idemKey);
+	Optional<IdempotencyKey> findByApiKeyIdAndIdemKey(Long apiKeyId, String idemKey);
 
 	/** Removes one record by id and flushes pending changes first, so a following insert sees the freed key. */
 	@Modifying(flushAutomatically = true, clearAutomatically = true)

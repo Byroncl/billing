@@ -23,14 +23,17 @@ public class CreateApiKey {
 		this.secrets = secrets;
 	}
 
-	/** Creates an active key under the tenant (404 if unknown); only the secret's hash is persisted. */
+	/**
+	 * Creates an active key under the tenant (404 if unknown); only the secret's hash is persisted. Every new key gets a
+	 * public key too (a collision, 2^-144, would surface as a unique violation: not worth a retry loop).
+	 */
 	public CreatedApiKey execute(UUID tenantPublicId, String name, Set<ApiKeyScope> scopes, Instant expiresAt,
 			List<String> allowedIps) {
 		Long tenantId = apiKeyService.resolveTenantId(tenantPublicId);
 		Set<String> normalizedIps = AllowedIps.normalize(allowedIps);
 		ApiKeySecrets.GeneratedSecret generated = secrets.generate();
-		ApiKey saved = apiKeyService.save(
-				ApiKey.create(tenantId, name, scopes, expiresAt, generated.prefix(), generated.hash(), normalizedIps));
+		ApiKey saved = apiKeyService.save(ApiKey.create(tenantId, name, scopes, expiresAt, generated.prefix(),
+				generated.hash(), normalizedIps, secrets.generatePublicKey()));
 		return new CreatedApiKey(saved, generated.secret());
 	}
 }

@@ -83,8 +83,50 @@ class ApiDocsTest {
 				.isFalse();
 		assertThat(widget.toString()).doesNotContain("ApiKeyAuth");
 
+		// The public key scheme sits next to the token on the widget group, as ONE requirement (both are needed).
+		JsonNode publicKey = widget.at("/components/securitySchemes/PublicKey");
+		assertThat(publicKey.get("type").asString()).isEqualTo("apiKey");
+		assertThat(publicKey.get("in").asString()).isEqualTo("header");
+		assertThat(publicKey.get("name").asString()).isEqualTo("X-Public-Key");
+		assertThat(publicKey.get("description").asString()).containsIgnoringCase("not a secret");
+		for (String path : List.of("~1api~1v1~1checkout~1session", "~1api~1v1~1checkout~1session~1pay",
+				"~1api~1v1~1checkout~1session~1result")) {
+			JsonNode security = widget.at("/paths/" + path).iterator().next().path("security");
+			assertThat(security.size()).as(path).isEqualTo(1);
+			assertThat(security.get(0).has("CheckoutToken")).as(path).isTrue();
+			assertThat(security.get(0).has("PublicKey")).as(path).isTrue();
+		}
+		assertThat(merchant.at("/components/securitySchemes/PublicKey").isMissingNode()).isTrue();
+		assertThat(doc("admin").at("/components/securitySchemes/PublicKey").isMissingNode()).isTrue();
+
 		String admin = doc("admin").toString();
 		assertThat(admin).doesNotContain("ApiKeyAuth").doesNotContain("CheckoutToken");
+	}
+
+	@Test
+	void theKeyPairIsExplainedWithTheHonestCaveatAndTheRotationEndpointIsAdminOnly() throws Exception {
+		String merchant = doc("merchant").at("/info/description").asString();
+		assertThat(merchant).contains("X-Public-Key").contains("kod_pk_").containsIgnoringCase("not a secret")
+				.containsIgnoringCase("one-time").containsIgnoringCase("allowed origins");
+		String widget = doc("widget").at("/info/description").asString();
+		assertThat(widget).contains("X-Public-Key").contains("X-Checkout-Token").containsIgnoringCase("same");
+
+		JsonNode admin = doc("admin");
+		JsonNode rotate = admin.at("/paths/~1api~1v1~1tenants~1{tenantPublicId}~1api-keys~1{publicId}~1public-key/post");
+		assertThat(rotate.isMissingNode()).isFalse();
+		assertThat(rotate.path("summary").asString()).containsIgnoringCase("public key");
+		assertThat(rotate.path("tags").get(0).asString()).isEqualTo("API keys");
+		assertThat(rotate.at("/security/0/BearerAuth").isMissingNode()).isFalse();
+		for (String code : List.of("200", "401", "403", "404", "503")) {
+			assertThat(rotate.at("/responses/" + code).isMissingNode()).as(code).isFalse();
+		}
+		assertThat(rotate.at("/responses/200/content").iterator().next().at("/schema/$ref").asString())
+				.endsWith("/ApiKeyResponse");
+		assertThat(admin.at("/components/schemas/ApiKeyResponse/properties/publicKey").isMissingNode()).isFalse();
+		assertThat(admin.at("/components/schemas/CreatedApiKeyResponse/properties/publicKey").isMissingNode()).isFalse();
+		assertThat(admin.at("/components/schemas/ApiKeyResponse/properties/publicKey/description").asString())
+				.containsIgnoringCase("not a secret");
+		assertThat(doc("merchant").toString()).doesNotContain("/public-key\"");
 	}
 
 	@Test
@@ -105,7 +147,7 @@ class ApiDocsTest {
 		JsonNode props = widget.at("/components/schemas/CheckoutResultResponse/properties");
 		List<String> names = new ArrayList<>();
 		props.propertyNames().forEach(names::add);
-		assertThat(names).containsExactlyInAnyOrder("sessionStatus", "paymentStatus", "completedAt");
+		assertThat(names).containsExactlyInAnyOrder("sessionStatus", "paymentStatus", "completedAt", "action");
 		assertThat(doc("merchant").toString()).doesNotContain("CheckoutResultResponse");
 	}
 

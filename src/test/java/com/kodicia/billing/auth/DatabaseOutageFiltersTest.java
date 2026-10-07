@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
@@ -92,6 +93,8 @@ class DatabaseOutageFiltersTest {
 	@MockitoBean
 	CheckoutSessionLookup sessions;
 	@MockitoBean
+	PublicKeyLookup publicKeys;
+	@MockitoBean
 	CheckoutOriginPolicy originPolicy;
 	@MockitoBean
 	PlatformUserLookup platformUsers;
@@ -122,7 +125,12 @@ class DatabaseOutageFiltersTest {
 
 	private static CheckoutSessionAccess openSession() {
 		return new CheckoutSessionAccess(1L, UUID.randomUUID(), 7L, CheckoutSessionAccess.State.OPEN,
-				Instant.now().plus(5, ChronoUnit.MINUTES));
+				Instant.now().plus(5, ChronoUnit.MINUTES), null, 3L);
+	}
+
+	/** The public key of the key (id 3, tenant 7) that created {@link #openSession()}. */
+	private static PublicKeyAccess usableKey() {
+		return new PublicKeyAccess(3L, 7L, true, null, true);
 	}
 
 	private void assertUnavailable(ResultActions result) throws Exception {
@@ -157,17 +165,34 @@ class DatabaseOutageFiltersTest {
 	void checkoutTokenLookupFailsClosedWith503(RuntimeException failure) throws Exception {
 		when(sessions.findByTokenHash(anyString())).thenThrow(failure);
 
-		assertUnavailable(mvc.perform(get(CHECKOUT).header("X-Checkout-Token", "chk_whatever")));
+		assertUnavailable(mvc.perform(get(CHECKOUT).header("X-Checkout-Token", "chk_whatever")
+				.header("X-Public-Key", "kod_pk_whatever")));
+		verifyNoInteractions(publicKeys);
+	}
+
+	@ParameterizedTest
+	@MethodSource("failures")
+	void checkoutPublicKeyLookupFailsClosedWith503(RuntimeException failure) throws Exception {
+		when(sessions.findByTokenHash(anyString())).thenReturn(Optional.of(openSession()));
+		when(publicKeys.findByPublicKey(anyString())).thenThrow(failure);
+
+		ResultActions result = mvc.perform(get(CHECKOUT).header("X-Checkout-Token", "chk_whatever")
+				.header("X-Public-Key", "kod_pk_whatever").header("Origin", "https://shop.example"));
+
+		assertUnavailable(result);
+		assertThat(result.andReturn().getResponse().getHeader("Access-Control-Allow-Origin")).isNull();
+		verifyNoInteractions(originPolicy);
 	}
 
 	@ParameterizedTest
 	@MethodSource("failures")
 	void checkoutOriginPolicyFailsClosedWith503(RuntimeException failure) throws Exception {
 		when(sessions.findByTokenHash(anyString())).thenReturn(Optional.of(openSession()));
+		when(publicKeys.findByPublicKey(anyString())).thenReturn(Optional.of(usableKey()));
 		when(originPolicy.isAllowed(any(), anyString())).thenThrow(failure);
 
-		ResultActions result = mvc.perform(
-				get(CHECKOUT).header("X-Checkout-Token", "chk_whatever").header("Origin", "https://shop.example"));
+		ResultActions result = mvc.perform(get(CHECKOUT).header("X-Checkout-Token", "chk_whatever")
+				.header("X-Public-Key", "kod_pk_whatever").header("Origin", "https://shop.example"));
 
 		assertUnavailable(result);
 		assertThat(result.andReturn().getResponse().getHeader("Access-Control-Allow-Origin")).isNull();
@@ -207,6 +232,27 @@ class DatabaseOutageFiltersTest {
 
 		mvc.perform(options(CHECKOUT).header("Origin", "https://shop.example")
 				.header("Access-Control-Request-Method", "POST")).andExpect(status().isNoContent());
+	}
+
+	@Test
+	void aNonConnectionFailureInThePublicKeyLookupIsNotSwallowedNorTurnedInto401() {
+		when(sessions.findByTokenHash(anyString())).thenReturn(Optional.of(openSession()));
+		when(publicKeys.findByPublicKey(anyString())).thenThrow(new IllegalStateException("bug"));
+
+		assertThatThrownBy(() -> mvc.perform(get(CHECKOUT).header("X-Checkout-Token", "chk_whatever")
+				.header("X-Public-Key", "kod_pk_whatever"))).isInstanceOf(IllegalStateException.class)
+				.hasMessage("bug");
+		assertThat(REACHED.get()).isZero();
+	}
+
+	@Test
+	void aGoodCheckoutLookupPassesTheRequestThrough() throws Exception {
+		when(sessions.findByTokenHash(anyString())).thenReturn(Optional.of(openSession()));
+		when(publicKeys.findByPublicKey(eq("kod_pk_whatever"))).thenReturn(Optional.of(usableKey()));
+
+		mvc.perform(get(CHECKOUT).header("X-Checkout-Token", "chk_whatever").header("X-Public-Key", "kod_pk_whatever"))
+				.andExpect(status().isOk());
+		assertThat(REACHED.get()).isEqualTo(1);
 	}
 
 	@Test

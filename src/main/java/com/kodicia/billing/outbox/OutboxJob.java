@@ -61,6 +61,13 @@ public class OutboxJob {
 	@Column(nullable = false)
 	private boolean doubtful;
 
+	/**
+	 * Optional hard deadline. A job with a deadline is not bounded by {@code maxAttempts}: it retries (with the delays
+	 * its handler asks for, never scheduled past the deadline) until the deadline passes, then goes DEAD.
+	 */
+	@Column(name = "deadline_at", updatable = false)
+	private Instant deadlineAt;
+
 	@Column(name = "last_error", length = MAX_ERROR_LENGTH)
 	private String lastError;
 
@@ -89,6 +96,22 @@ public class OutboxJob {
 		job.createdAt = now;
 		job.updatedAt = now;
 		return job;
+	}
+
+	/** A job whose first attempt is due at {@code firstAttemptAt} and that may carry a {@code deadlineAt}. */
+	public static OutboxJob create(String type, Long aggregateId, Map<String, Object> payload, int maxAttempts,
+			Instant now, Instant firstAttemptAt, Instant deadlineAt) {
+		OutboxJob job = create(type, aggregateId, payload, maxAttempts, now);
+		job.nextAttemptAt = firstAttemptAt;
+		job.deadlineAt = deadlineAt;
+		return job;
+	}
+
+	/** PENDING -> SKIPPED: withdraws a job that has not been claimed yet (terminal). */
+	public void cancel(Instant now) {
+		require(OutboxStatus.PENDING);
+		this.status = OutboxStatus.SKIPPED;
+		this.updatedAt = now;
 	}
 
 	/** PENDING -> PROCESSING. */
@@ -127,6 +150,16 @@ public class OutboxJob {
 		this.lastError = truncate(reason);
 		this.lockedAt = null;
 		this.updatedAt = now;
+		if (deadlineAt != null) {
+			if (!now.isBefore(deadlineAt)) {
+				this.status = OutboxStatus.DEAD;
+				return true;
+			}
+			this.status = OutboxStatus.PENDING;
+			Instant next = now.plus(delay);
+			this.nextAttemptAt = next.isAfter(deadlineAt) ? deadlineAt : next;
+			return false;
+		}
 		if (attempts >= maxAttempts) {
 			this.status = OutboxStatus.DEAD;
 			return true;
@@ -204,6 +237,10 @@ public class OutboxJob {
 
 	public boolean isDoubtful() {
 		return doubtful;
+	}
+
+	public Instant getDeadlineAt() {
+		return deadlineAt;
 	}
 
 	public String getLastError() {

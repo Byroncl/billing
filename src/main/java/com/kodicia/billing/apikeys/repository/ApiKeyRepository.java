@@ -17,6 +17,9 @@ public interface ApiKeyRepository extends JpaRepository<ApiKey, Long>, JpaSpecif
 	/** Authentication lookup by the SHA-256 hex of the secret (never by the raw secret). */
 	Optional<ApiKey> findByKeyHash(String keyHash);
 
+	/** Widget lookup: exact match on the stored public key. */
+	Optional<ApiKey> findByPublicKey(String publicKey);
+
 	/** Records usage without touching {@code version} or {@code updated_at} (bulk update, no entity write). */
 	@Modifying(flushAutomatically = true, clearAutomatically = true)
 	@Query("update ApiKey k set k.lastUsedAt = :at where k.id = :id")

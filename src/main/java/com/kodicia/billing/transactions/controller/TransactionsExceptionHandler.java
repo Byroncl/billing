@@ -8,9 +8,13 @@ import com.kodicia.billing.transactions.domain.IdempotencyKeyReusedException;
 import com.kodicia.billing.transactions.domain.InvalidIdempotencyKeyException;
 import com.kodicia.billing.transactions.domain.InvalidMetadataException;
 import com.kodicia.billing.transactions.domain.LimitExceededException;
+import com.kodicia.billing.transactions.domain.PaymentLinkUnavailableException;
 import com.kodicia.billing.transactions.domain.TransactionNotFoundException;
 import org.springframework.dao.PessimisticLockingFailureException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.ProblemDetail;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -49,6 +53,14 @@ public class TransactionsExceptionHandler {
 	ProblemDetail handleTenantBusy(PessimisticLockingFailureException ex) {
 		return ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE,
 				"The account is busy with another request, retry shortly");
+	}
+
+	/** The payment link could not be created: fixed text (no provider detail) and a hint to retry with a new session. */
+	@ExceptionHandler(PaymentLinkUnavailableException.class)
+	ResponseEntity<ProblemDetail> handleLinkUnavailable(PaymentLinkUnavailableException ex) {
+		return ResponseEntity.status(HttpStatus.BAD_GATEWAY).header(HttpHeaders.RETRY_AFTER, "10")
+				.contentType(MediaType.APPLICATION_PROBLEM_JSON)
+				.body(ProblemDetail.forStatusAndDetail(HttpStatus.BAD_GATEWAY, PaymentLinkUnavailableException.MESSAGE));
 	}
 
 	@ExceptionHandler(IdempotencyKeyReusedException.class)

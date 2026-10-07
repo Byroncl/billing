@@ -16,6 +16,7 @@ import com.kodicia.billing.apikeys.usecase.CreateApiKey;
 import com.kodicia.billing.apikeys.usecase.DeactivateApiKey;
 import com.kodicia.billing.apikeys.usecase.GetApiKey;
 import com.kodicia.billing.apikeys.usecase.ListApiKeys;
+import com.kodicia.billing.apikeys.usecase.RotateApiKeyPublicKey;
 import com.kodicia.billing.apikeys.usecase.UpdateApiKey;
 import com.kodicia.billing.shared.InvalidQueryException;
 import com.kodicia.billing.shared.PageResponse;
@@ -32,7 +33,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-@Tag(name = "API keys", description = "Secret API keys a tenant uses on the Merchant API.")
+@Tag(name = "API keys", description = "API key pairs: the secret key (shown only once) a tenant's server uses on the Merchant API, and the "
+					+ "public key its browser widget sends. Only the admin API manages them.")
 @RestController
 @RequestMapping("/api/v1/tenants/{tenantPublicId}/api-keys")
 public class ApiKeyController {
@@ -43,9 +45,12 @@ public class ApiKeyController {
 	private final UpdateApiKey updateApiKey;
 	private final ActivateApiKey activateApiKey;
 	private final DeactivateApiKey deactivateApiKey;
+	private final RotateApiKeyPublicKey rotateApiKeyPublicKey;
 
 	public ApiKeyController(CreateApiKey createApiKey, GetApiKey getApiKey, ListApiKeys listApiKeys,
-			UpdateApiKey updateApiKey, ActivateApiKey activateApiKey, DeactivateApiKey deactivateApiKey) {
+			UpdateApiKey updateApiKey, ActivateApiKey activateApiKey, DeactivateApiKey deactivateApiKey,
+			RotateApiKeyPublicKey rotateApiKeyPublicKey) {
+		this.rotateApiKeyPublicKey = rotateApiKeyPublicKey;
 		this.createApiKey = createApiKey;
 		this.getApiKey = getApiKey;
 		this.listApiKeys = listApiKeys;
@@ -105,6 +110,16 @@ public class ApiKeyController {
 	@Operation(summary = "Deactivate an API key")
 	public ApiKeyResponse deactivate(@PathVariable UUID tenantPublicId, @PathVariable UUID publicId) {
 		return ApiKeyResponse.from(tenantPublicId, deactivateApiKey.execute(tenantPublicId, publicId));
+	}
+
+	@PostMapping("/{publicId}/public-key")
+	@Operation(summary = "Generate or rotate the public key of an API key",
+			description = "Generates a new public (publishable) key for the API key and returns the key. A key created before "
+					+ "public keys existed gets its first one. The secret and every other setting stay unchanged; the previous "
+					+ "public key stops working immediately, so widget sessions that were created with this API key need the "
+					+ "new public key from then on. The public key is not a secret.")
+	public ApiKeyResponse rotatePublicKey(@PathVariable UUID tenantPublicId, @PathVariable UUID publicId) {
+		return ApiKeyResponse.from(tenantPublicId, rotateApiKeyPublicKey.execute(tenantPublicId, publicId));
 	}
 
 	private static ApiKeyScope parseScope(String scope) {

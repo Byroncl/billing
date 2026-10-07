@@ -9,7 +9,7 @@ import jakarta.persistence.Table;
 import java.time.Instant;
 
 /**
- * Record of a processed {@code Idempotency-Key} for one tenant: the canonical request hash, the session it created
+ * Record of a processed {@code Idempotency-Key} for one API key (unique per key and string): the canonical request hash, the session it created
  * and the one-time token (AES-GCM encrypted) so the original response can be replayed.
  */
 @Entity
@@ -22,6 +22,9 @@ public class IdempotencyKey {
 
 	@Column(name = "tenant_id", nullable = false, updatable = false)
 	private Long tenantId;
+
+	@Column(name = "api_key_id", nullable = false, updatable = false)
+	private Long apiKeyId;
 
 	@Column(name = "idem_key", nullable = false, updatable = false, length = 128)
 	private String idemKey;
@@ -44,10 +47,11 @@ public class IdempotencyKey {
 	protected IdempotencyKey() {
 	}
 
-	public static IdempotencyKey create(Long tenantId, String idemKey, String requestHash, Long checkoutSessionId,
+	public static IdempotencyKey create(Long tenantId, Long apiKeyId, String idemKey, String requestHash, Long checkoutSessionId,
 			String tokenEncrypted, Instant now, Instant expiresAt) {
 		IdempotencyKey k = new IdempotencyKey();
 		k.tenantId = tenantId;
+		k.apiKeyId = apiKeyId;
 		k.idemKey = idemKey;
 		k.requestHash = requestHash;
 		k.checkoutSessionId = checkoutSessionId;
@@ -59,6 +63,10 @@ public class IdempotencyKey {
 
 	public Long getId() {
 		return id;
+	}
+
+	public Long getApiKeyId() {
+		return apiKeyId;
 	}
 
 	public String getRequestHash() {

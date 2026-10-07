@@ -156,7 +156,7 @@ class PgDatabaseOutageTest extends PgIntegrationTest {
 		// Healthy baseline.
 		mvc.perform(get("/api/v1/merchant/checkout-sessions/" + sessionId).header(KEY_HEADER, m.apiKey()))
 				.andExpect(status().isOk());
-		mvc.perform(get("/api/v1/checkout/session").header("X-Checkout-Token", token)).andExpect(status().isOk());
+		mvc.perform(get("/api/v1/checkout/session").header("X-Checkout-Token", token).header("X-Public-Key", m.publicKey())).andExpect(status().isOk());
 		mvc.perform(get("/api/v1/tenants").header("Authorization", admin)).andExpect(status().isOk());
 		mvc.perform(get("/actuator/health/readiness")).andExpect(status().isOk())
 				.andExpect(jsonPath("$.status").value("UP"));
@@ -174,7 +174,7 @@ class PgDatabaseOutageTest extends PgIntegrationTest {
 			// Merchant (API key filter), widget (token filter) and admin (platform filter): 503, never 401/500.
 			for (var request : List.of(
 					get("/api/v1/merchant/checkout-sessions/" + sessionId).header(KEY_HEADER, m.apiKey()),
-					get("/api/v1/checkout/session").header("X-Checkout-Token", token),
+					get("/api/v1/checkout/session").header("X-Checkout-Token", token).header("X-Public-Key", m.publicKey()),
 					get("/api/v1/tenants").header("Authorization", admin))) {
 				String body = mvc.perform(request).andExpect(status().isServiceUnavailable())
 						.andExpect(header().string("Retry-After", "5"))
@@ -203,7 +203,7 @@ class PgDatabaseOutageTest extends PgIntegrationTest {
 		eventually("merchant request", () -> statusOf(
 				get("/api/v1/merchant/checkout-sessions/" + sessionId).header(KEY_HEADER, m.apiKey())) == 200);
 		eventually("widget request",
-				() -> statusOf(get("/api/v1/checkout/session").header("X-Checkout-Token", token)) == 200);
+				() -> statusOf(get("/api/v1/checkout/session").header("X-Checkout-Token", token).header("X-Public-Key", m.publicKey())) == 200);
 		eventually("admin request", () -> statusOf(get("/api/v1/tenants").header("Authorization", admin)) == 200);
 		eventually("readiness UP", () -> statusOf(get("/actuator/health/readiness")) == 200);
 		mvc.perform(get("/actuator/health/liveness")).andExpect(status().isOk());

@@ -3,6 +3,10 @@ package com.kodicia.billing.transactions.service;
 import com.kodicia.billing.gateways.domain.TenantGateway;
 import com.kodicia.billing.outbox.OutboxService;
 import com.kodicia.billing.transactions.adapter.ChargeResult;
+import com.kodicia.billing.transactions.adapter.GatewayFlow;
+import com.kodicia.billing.transactions.adapter.PaymentGatewayAdapter;
+import com.kodicia.billing.transactions.adapter.PaymentGatewayRegistry;
+import com.kodicia.billing.transactions.payphone.ClientRefs;
 import com.kodicia.billing.transactions.domain.CheckoutSession;
 import com.kodicia.billing.transactions.domain.CheckoutSessionGoneException;
 import com.kodicia.billing.transactions.domain.Transaction;
@@ -14,6 +18,7 @@ import com.kodicia.billing.transactions.repository.TransactionRepository;
 import com.kodicia.billing.transactions.repository.TransactionSpecifications;
 import com.kodicia.billing.transactions.webhook.WebhookEnqueuer;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -36,11 +41,13 @@ public class PaymentService {
 	private final OutboxService outbox;
 	private final WebhookEnqueuer webhooks;
 	private final TenantLimitLock tenantLock;
+	private final PaymentGatewayRegistry registry;
 
 	public PaymentService(CheckoutSessionRepository sessions, TransactionRepository transactions,
 			GatewayResolver gateways, LimitsEnforcer limits, Clock clock, OutboxService outbox,
-			WebhookEnqueuer webhooks, TenantLimitLock tenantLock) {
+			WebhookEnqueuer webhooks, TenantLimitLock tenantLock, PaymentGatewayRegistry registry) {
 		this.tenantLock = tenantLock;
+		this.registry = registry;
 		this.webhooks = webhooks;
 		this.sessions = sessions;
 		this.transactions = transactions;
@@ -75,15 +82,61 @@ public class PaymentService {
 		}
 		TenantGateway gateway = gateways.requireUsable(session.getTenantGatewayId(), session.getTenantId());
 		limits.check(session.getTenantId(), session.getAmount());
-		Transaction transaction = transactions.save(Transaction.create(session.getTenantId(), gateway.getId(),
-				session.getId(), session.getExternalId(), session.getAmount(), session.getDescription(),
-				session.getMetadata(), clock.instant()));
+		Transaction created = Transaction.create(session.getTenantId(), gateway.getId(), session.getId(),
+				session.getExternalId(), session.getAmount(), session.getDescription(), session.getMetadata(),
+				clock.instant());
+		PaymentGatewayAdapter linkAdapter = registry.find(gateway.getGateway().getCode())
+				.filter(a -> a.flow() == GatewayFlow.LINK).orElse(null);
+		if (linkAdapter != null) {
+			created.assignGatewayClientRef(newClientRef());
+		}
+		Transaction transaction = transactions.save(created);
 		session.complete(clock.instant());
 		sessions.saveAndFlush(session);
 		transactions.flush();
-		// Same database transaction: the charge job exists if and only if the PENDING transaction does.
-		outbox.enqueue(ChargeJobHandler.TYPE, transaction.getId(), null);
+		// Same database transaction: the job exists if and only if the PENDING transaction does.
+		if (linkAdapter == null) {
+			outbox.enqueue(ChargeJobHandler.TYPE, transaction.getId(), null);
+		}
+		else {
+			Instant now = clock.instant();
+			Instant deadline = now.plus(linkAdapter.linkTtl()).plus(PaymentVerifyJobHandler.GRACE)
+					.plus(PaymentVerifyJobHandler.DEADLINE_SLACK);
+			outbox.enqueue(PaymentVerifyJobHandler.TYPE, transaction.getId(), null, 1,
+					PaymentVerifyJobHandler.FIRST_DELAY, deadline);
+		}
 		return new Opened(transaction, gateway);
+	}
+
+	/** A short reference no other transaction uses (a collision is astronomically rare, but is retried). */
+	private String newClientRef() {
+		for (int i = 0; i < 5; i++) {
+			String ref = ClientRefs.generate();
+			if (!transactions.existsByGatewayClientRef(ref)) {
+				return ref;
+			}
+		}
+		throw new IllegalStateException("Could not generate a unique gateway client reference");
+	}
+
+	/** Stores the payment link of a still-PENDING link transaction (own short transaction). */
+	@Transactional
+	public void recordLink(Long transactionId, String url, Instant expiresAt) {
+		Transaction transaction = transactions.findById(transactionId).orElseThrow(TransactionNotFoundException::new);
+		transaction.recordLink(url, expiresAt);
+		transactions.saveAndFlush(transaction);
+	}
+
+	/**
+	 * The payment link could not be created: fails a still-PENDING transaction (webhook queued in the same DB
+	 * transaction, through the guarded apply path) and withdraws its VERIFY job when no worker took it yet (a job that
+	 * is already running finds the transaction settled and just finishes).
+	 */
+	@Transactional
+	public boolean failInitiation(Long transactionId) {
+		boolean applied = applyResult(transactionId, ChargeResult.failed(null));
+		outbox.cancelPending(PaymentVerifyJobHandler.TYPE, transactionId);
+		return applied;
 	}
 
 	/**

@@ -43,10 +43,10 @@ class AuthFilterConfig {
 
 	@Bean
 	FilterRegistrationBean<CheckoutTokenFilter> checkoutTokenFilter(ObjectProvider<CheckoutSessionLookup> lookup,
-			ObjectProvider<CheckoutOriginPolicy> originPolicy,
+			ObjectProvider<PublicKeyLookup> publicKeys, ObjectProvider<CheckoutOriginPolicy> originPolicy,
 			@Value("${kodicia.checkout.result-window:30m}") Duration resultWindow) {
 		FilterRegistrationBean<CheckoutTokenFilter> bean = new FilterRegistrationBean<>(
-				new CheckoutTokenFilter(lookup, originPolicy, resultWindow));
+				new CheckoutTokenFilter(lookup, publicKeys, originPolicy, resultWindow));
 		bean.setOrder(11);
 		return bean;
 	}

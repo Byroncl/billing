@@ -1,0 +1,140 @@
+package com.kodicia.billing.transactions.payphone;
+
+import com.kodicia.billing.transactions.adapter.ChargeQuery;
+import com.kodicia.billing.transactions.adapter.ChargeRequest;
+import com.kodicia.billing.transactions.adapter.ChargeResult;
+import com.kodicia.billing.transactions.adapter.GatewayFlow;
+import com.kodicia.billing.transactions.adapter.InitiationRequest;
+import com.kodicia.billing.transactions.adapter.InitiationResult;
+import com.kodicia.billing.transactions.adapter.PaymentGatewayAdapter;
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Locale;
+import java.util.Optional;
+import org.springframework.stereotype.Component;
+
+/**
+ * Payphone (Ecuador) through its PAYMENT LINK API. The backend creates the link with the tenant's credentials (the token
+ * never reaches a browser), the customer pays on Payphone's own page opened in a new window, and the result is learned
+ * ONLY by querying Payphone server to server (the link does not call back). Nothing the browser says is trusted.
+ *
+ * <p>Amounts: Payphone wants integer cents whose components sum to {@code amount}. The whole amount is sent as
+ * {@code amountWithoutTax}; {@code amountWithTax}, {@code tax}, {@code service} and {@code tip} are 0 (the tax breakdown
+ * is the tenant's business concern).
+ */
+@Component
+public class PayphoneGatewayAdapter implements PaymentGatewayAdapter {
+
+	public static final String CODE = "PAYPHONE";
+
+	private static final int MAX_REFERENCE_CHARS = 100;
+	private static final String DEFAULT_REFERENCE = "Pago";
+
+	private final PayphoneApi api;
+	private final PayphoneProperties properties;
+	private final LinkUrlPolicy urlPolicy;
+	private final Clock clock;
+
+	public PayphoneGatewayAdapter(PayphoneApi api, PayphoneProperties properties, Clock clock) {
+		this.api = api;
+		this.properties = properties;
+		this.urlPolicy = new LinkUrlPolicy(properties.linkHosts());
+		this.clock = clock;
+	}
+
+	@Override
+	public String code() {
+		return CODE;
+	}
+
+	@Override
+	public GatewayFlow flow() {
+		return GatewayFlow.LINK;
+	}
+
+	@Override
+	public Duration linkTtl() {
+		return properties.linkTtl();
+	}
+
+	/** Payphone links are not charged by the server: this adapter only supports the LINK flow. */
+	@Override
+	public ChargeResult charge(ChargeRequest request) {
+		throw new UnsupportedOperationException("Payphone is a LINK gateway: payments are made on its page");
+	}
+
+	@Override
+	public InitiationResult initiate(InitiationRequest request) {
+		PayphoneCredentials credentials = PayphoneCredentials.parse(request.credentials());
+		long cents = toCents(request.amount());
+		PayphoneApi.LinkRequest body = new PayphoneApi.LinkRequest(cents, cents, 0, 0, 0, 0,
+				request.currency() == null ? "USD" : request.currency(), reference(request.description()),
+				request.clientRef(), credentials.storeId(), "txn:" + request.transactionPublicId(), true,
+				properties.linkTtlHours(), false);
+		String url = urlPolicy.require(api.createLink(credentials.token(), body));
+		return new InitiationResult(url, Instant.now(clock).plus(properties.linkTtl()), null);
+	}
+
+	/**
+	 * Looks the sale up by the client ref carried in {@link ChargeQuery#idempotencyKey()}. Approved (statusCode 3) maps
+	 * to APPROVED with Payphone's transaction id, canceled (2) to DECLINED; pending (1), unknown or not found is empty
+	 * ("keep waiting"). Errors throw {@link PayphoneException} and never mean a result.
+	 */
+	@Override
+	public Optional<ChargeResult> queryStatus(ChargeQuery query) {
+		PayphoneCredentials credentials = PayphoneCredentials.parse(query.credentials());
+		Optional<PayphoneApi.SaleStatus> sale = api.findByClientRef(credentials.token(), query.idempotencyKey());
+		return sale.flatMap(PayphoneGatewayAdapter::map);
+	}
+
+	private static Optional<ChargeResult> map(PayphoneApi.SaleStatus sale) {
+		Integer code = sale.statusCode();
+		String text = sale.transactionStatus() == null ? "" : sale.transactionStatus().toLowerCase(Locale.ROOT);
+		boolean approved = code != null ? code == 3 : text.equals("approved");
+		boolean canceled = code != null ? code == 2
+				: text.equals("canceled") || text.equals("cancelled") || text.equals("declined") || text.equals("rejected");
+		if (approved) {
+			return Optional.of(ChargeResult.approved(sale.transactionId()));
+		}
+		if (canceled) {
+			return Optional.of(ChargeResult.declined(sale.transactionId()));
+		}
+		return Optional.empty();
+	}
+
+	/** Exact conversion to integer cents; a sub-cent or non-positive amount is rejected before any call. */
+	static long toCents(BigDecimal amount) {
+		if (amount == null || amount.signum() <= 0) {
+			throw new PayphoneException("The amount is not payable");
+		}
+		try {
+			return amount.movePointRight(2).setScale(0, java.math.RoundingMode.UNNECESSARY).longValueExact();
+		}
+		catch (ArithmeticException e) {
+			throw new PayphoneException("The amount has more than 2 decimals");
+		}
+	}
+
+	/** The description cut to 100 chars (never splitting a surrogate pair), or "Pago" when there is none. */
+	static String reference(String description) {
+		if (description == null || description.isBlank()) {
+			return DEFAULT_REFERENCE;
+		}
+		String text = description.strip();
+		if (text.length() <= MAX_REFERENCE_CHARS) {
+			return text;
+		}
+		int end = MAX_REFERENCE_CHARS;
+		if (Character.isHighSurrogate(text.charAt(end - 1))) {
+			end--;
+		}
+		return text.substring(0, end);
+	}
+
+	@Override
+	public String toString() {
+		return "PayphoneGatewayAdapter[" + properties.baseUrl() + "]";
+	}
+}

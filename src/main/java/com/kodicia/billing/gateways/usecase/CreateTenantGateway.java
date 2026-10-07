@@ -3,6 +3,7 @@ package com.kodicia.billing.gateways.usecase;
 import com.kodicia.billing.gateways.domain.Gateway;
 import com.kodicia.billing.gateways.domain.GatewayInactiveException;
 import com.kodicia.billing.gateways.domain.TenantGateway;
+import com.kodicia.billing.gateways.service.GatewayCredentialsValidator;
 import com.kodicia.billing.gateways.service.TenantGatewayService;
 import java.util.Map;
 import java.util.UUID;
@@ -28,6 +29,7 @@ public class CreateTenantGateway {
 			throw new GatewayInactiveException(gateway.getCode());
 		}
 		service.assertNotEnabled(tenantId, gateway);
+		GatewayCredentialsValidator.validate(gateway.getCode(), credentials);
 		return service.save(TenantGateway.create(tenantId, gateway, service.encrypt(credentials)));
 	}
 }

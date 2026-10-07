@@ -42,12 +42,12 @@ class PgSchemaTest extends PgIntegrationTest {
 	TenantSettingsRepository settings;
 
 	@Test
-	void allFourteenMigrationsAppliedOnAnEmptyDatabaseAndHibernateValidatesTheSchema() {
+	void allSeventeenMigrationsAppliedOnAnEmptyDatabaseAndHibernateValidatesTheSchema() {
 		List<Map<String, Object>> history = jdbc.queryForList(
 				"select version, success from flyway_schema_history where version is not null order by installed_rank");
-		assertThat(history).hasSize(14).allSatisfy(row -> assertThat(row.get("success")).isEqualTo(true));
+		assertThat(history).hasSize(17).allSatisfy(row -> assertThat(row.get("success")).isEqualTo(true));
 		assertThat(history).extracting(row -> row.get("version"))
-				.containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14");
+				.containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17");
 		// The context only starts when ddl-auto=validate accepts every mapped entity against the migrated schema.
 		assertThat(environment.getProperty("spring.jpa.hibernate.ddl-auto")).isEqualTo("validate");
 		assertThat(jdbc.queryForObject("select version()", String.class)).contains("PostgreSQL 16");
@@ -80,10 +80,10 @@ class PgSchemaTest extends PgIntegrationTest {
 		metadata.put("nested", Map.of("a", Map.of("b", List.of("c"))));
 		Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
 
-		CheckoutSession session = sessions.saveAndFlush(CheckoutSession.create(m.id(), m.tenantGateway().getId(),
+		CheckoutSession session = sessions.saveAndFlush(CheckoutSession.create(m.id(), m.key().getId(), m.tenantGateway().getId(),
 				"order-json", new BigDecimal("12.34"), "json", metadata, "hash-" + UUID.randomUUID(),
 				now.plusSeconds(900), now));
-		CheckoutSession noMetadata = sessions.saveAndFlush(CheckoutSession.create(m.id(), m.tenantGateway().getId(),
+		CheckoutSession noMetadata = sessions.saveAndFlush(CheckoutSession.create(m.id(), m.key().getId(), m.tenantGateway().getId(),
 				"order-null", new BigDecimal("1.00"), null, null, "hash-" + UUID.randomUUID(), now.plusSeconds(900),
 				now));
 		Transaction tx = transactions.saveAndFlush(Transaction.create(m.id(), m.tenantGateway().getId(),
@@ -118,7 +118,7 @@ class PgSchemaTest extends PgIntegrationTest {
 				.isInstanceOf(DataIntegrityViolationException.class);
 		// One transaction per checkout session.
 		Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
-		CheckoutSession s = sessions.saveAndFlush(CheckoutSession.create(t.getId(), m.tenantGateway().getId(), "o",
+		CheckoutSession s = sessions.saveAndFlush(CheckoutSession.create(t.getId(), m.key().getId(), m.tenantGateway().getId(), "o",
 				new BigDecimal("5.00"), null, null, "hash-" + UUID.randomUUID(), now.plusSeconds(60), now));
 		transactions.saveAndFlush(Transaction.create(t.getId(), m.tenantGateway().getId(), s.getId(), "o",
 				new BigDecimal("5.00"), null, null, now));
@@ -126,19 +126,19 @@ class PgSchemaTest extends PgIntegrationTest {
 				s.getId(), "o", new BigDecimal("5.00"), null, null, now)))
 				.isInstanceOf(DataIntegrityViolationException.class);
 		// Raw SQL: the unique violation surfaces as a duplicate key (SQLSTATE 23505) through Spring's translation.
-		jdbc.update("insert into idempotency_keys (tenant_id, idem_key, request_hash, checkout_session_id, "
-				+ "token_encrypted, created_at, expires_at) values (?, 'k', ?, ?, 'x', now(), now())", t.getId(),
-				"0".repeat(64), s.getId());
-		assertThatThrownBy(() -> jdbc.update("insert into idempotency_keys (tenant_id, idem_key, request_hash, "
-				+ "checkout_session_id, token_encrypted, created_at, expires_at) values (?, 'k', ?, ?, 'x', now(), now())",
-				t.getId(), "1".repeat(64), s.getId())).isInstanceOf(DuplicateKeyException.class);
+		jdbc.update("insert into idempotency_keys (tenant_id, api_key_id, idem_key, request_hash, "
+				+ "checkout_session_id, token_encrypted, created_at, expires_at) values (?, ?, 'k', ?, ?, 'x', now(), now())",
+				t.getId(), m.key().getId(), "0".repeat(64), s.getId());
+		assertThatThrownBy(() -> jdbc.update("insert into idempotency_keys (tenant_id, api_key_id, idem_key, request_hash, "
+				+ "checkout_session_id, token_encrypted, created_at, expires_at) values (?, ?, 'k', ?, ?, 'x', now(), now())",
+				t.getId(), m.key().getId(), "1".repeat(64), s.getId())).isInstanceOf(DuplicateKeyException.class);
 	}
 
 	@Test
 	void checkConstraintsRejectBadAmountsAndStatuses() {
 		Merchant m = merchant(ApiKeyScope.TRANSACTIONS_CREATE);
 		Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
-		assertThatThrownBy(() -> sessions.saveAndFlush(CheckoutSession.create(m.id(), m.tenantGateway().getId(), "o",
+		assertThatThrownBy(() -> sessions.saveAndFlush(CheckoutSession.create(m.id(), m.key().getId(), m.tenantGateway().getId(), "o",
 				new BigDecimal("0.00"), null, null, "hash-" + UUID.randomUUID(), now.plusSeconds(60), now)))
 				.isInstanceOf(DataIntegrityViolationException.class);
 		assertThatThrownBy(() -> jdbc.update("insert into checkout_sessions (public_id, tenant_id, tenant_gateway_id, "
@@ -169,6 +169,49 @@ class PgSchemaTest extends PgIntegrationTest {
 	}
 
 	@Test
+	void v15PublicKeyColumnIsUniqueNullableAndSessionsReferenceTheirApiKey() {
+		assertThat(jdbc.queryForList("select table_name || '.' || column_name || ':' || is_nullable || ':' || data_type "
+				+ "|| ':' || coalesce(character_maximum_length::text, '') from information_schema.columns where "
+				+ "table_schema = 'public' and ((table_name = 'api_keys' and column_name = 'public_key') or "
+				+ "(table_name = 'checkout_sessions' and column_name = 'api_key_id')) order by 1", String.class))
+				.containsExactly("api_keys.public_key:YES:character varying:64",
+						"checkout_sessions.api_key_id:YES:bigint:");
+
+		Merchant m = merchant(ApiKeyScope.TRANSACTIONS_CREATE);
+		ApiKey key = keys.findAll().stream().filter(k -> k.getTenantId().equals(m.id())).findFirst().orElseThrow();
+		assertThat(key.getPublicKey()).as("merchant helper creates keys with a public key").isNotNull();
+
+		// UNIQUE: a second key cannot take the same public key; any number of NULLs coexist.
+		Merchant other = merchant(ApiKeyScope.TRANSACTIONS_CREATE);
+		ApiKey otherKey = keys.findAll().stream().filter(k -> k.getTenantId().equals(other.id())).findFirst().orElseThrow();
+		assertThatThrownBy(() -> jdbc.update("update api_keys set public_key = ? where id = ?", key.getPublicKey(),
+				otherKey.getId())).isInstanceOf(DuplicateKeyException.class);
+		jdbc.update("update api_keys set public_key = null where id in (?, ?)", key.getId(), otherKey.getId());
+		assertThat(count("select count(*) from api_keys where public_key is null and id in (?, ?)", key.getId(),
+				otherKey.getId())).isEqualTo(2);
+
+		// FK: a session can reference an existing key, NULL, but not a missing key; a referenced key cannot be deleted.
+		Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+		CheckoutSession bound = sessions.saveAndFlush(CheckoutSession.create(m.id(), key.getId(),
+				m.tenantGateway().getId(), "o", new BigDecimal("5.00"), null, null, "hash-" + UUID.randomUUID(),
+				now.plusSeconds(60), now));
+		CheckoutSession legacyShape = CheckoutSession.create(m.id(), -1L, m.tenantGateway().getId(), "o",
+				new BigDecimal("5.00"), null, null, "hash-" + UUID.randomUUID(), now.plusSeconds(60), now);
+		// The factory no longer allows a missing key: null the field to simulate a pre-V15 row.
+		org.springframework.test.util.ReflectionTestUtils.setField(legacyShape, "apiKeyId", null);
+		CheckoutSession legacy = sessions.saveAndFlush(legacyShape);
+		assertThat(sessions.findById(bound.getId()).orElseThrow().getApiKeyId()).isEqualTo(key.getId());
+		assertThat(sessions.findById(legacy.getId()).orElseThrow().getApiKeyId()).isNull();
+		assertThatThrownBy(() -> sessions.saveAndFlush(CheckoutSession.create(m.id(), -42L, m.tenantGateway().getId(),
+				"o", new BigDecimal("5.00"), null, null, "hash-" + UUID.randomUUID(), now.plusSeconds(60), now)))
+				.isInstanceOf(DataIntegrityViolationException.class);
+		assertThatThrownBy(() -> jdbc.update("delete from api_keys where id = ?", key.getId()))
+				.isInstanceOf(DataIntegrityViolationException.class);
+		assertThat(jdbc.queryForList("select indexname from pg_indexes where tablename = 'checkout_sessions'",
+				String.class)).contains("idx_checkout_sessions_api_key_id");
+	}
+
+	@Test
 	void deletingTenantSettingsCascadesToAllowedOrigins() {
 		Merchant m = merchant(ApiKeyScope.TRANSACTIONS_CREATE);
 		TenantSettings s = TenantSettings.create(m.id());
@@ -185,11 +228,29 @@ class PgSchemaTest extends PgIntegrationTest {
 	void timestampsKeepMicrosecondsAndZoneOnTimestamptz() {
 		Merchant m = merchant(ApiKeyScope.TRANSACTIONS_CREATE);
 		Instant t = Instant.parse("2026-02-10T15:00:00.123456Z");
-		CheckoutSession s = sessions.saveAndFlush(CheckoutSession.create(m.id(), m.tenantGateway().getId(), "o",
+		CheckoutSession s = sessions.saveAndFlush(CheckoutSession.create(m.id(), m.key().getId(), m.tenantGateway().getId(), "o",
 				new BigDecimal("5.00"), null, new HashMap<>(), "hash-" + UUID.randomUUID(), t.plusSeconds(60), t));
 		assertThat(sessions.findById(s.getId()).orElseThrow().getCreatedAt()).isEqualTo(t);
 		Timestamp raw = jdbc.queryForObject("select created_at from checkout_sessions where id = ?", Timestamp.class,
 				s.getId());
 		assertThat(raw.toInstant()).isEqualTo(t);
+	}
+
+	@Test
+	void v16AddsTheLinkColumnsTheUniqueClientRefAndTheJobDeadline() {
+		List<String> columns = jdbc.queryForList("select column_name from information_schema.columns "
+				+ "where table_name = 'transactions' and column_name in "
+				+ "('gateway_client_ref', 'payment_url', 'payment_expires_at', 'last_checked_at')", String.class);
+		assertThat(columns).containsExactlyInAnyOrder("gateway_client_ref", "payment_url", "payment_expires_at",
+				"last_checked_at");
+		assertThat(jdbc.queryForObject("select character_maximum_length from information_schema.columns "
+				+ "where table_name = 'transactions' and column_name = 'gateway_client_ref'", Integer.class))
+				.isEqualTo(15);
+		assertThat(jdbc.queryForObject("select character_maximum_length from information_schema.columns "
+				+ "where table_name = 'transactions' and column_name = 'payment_url'", Integer.class)).isEqualTo(500);
+		assertThat(jdbc.queryForList("select indexname from pg_indexes where tablename = 'transactions'", String.class))
+				.contains("uq_transactions_gateway_client_ref");
+		assertThat(jdbc.queryForObject("select count(*) from information_schema.columns "
+				+ "where table_name = 'outbox_jobs' and column_name = 'deadline_at'", Long.class)).isEqualTo(1L);
 	}
 }

@@ -49,11 +49,11 @@ public class CheckoutResultApiTest extends TransactionsTestSupport {
 	}
 
 	private ResultActions result(String token) throws Exception {
-		return mvc.perform(get(RESULT).header(TOKEN_HEADER, token));
+		return mvc.perform(get(RESULT).headers(widgetHeaders(token)));
 	}
 
 	private ResultActions pay(String token) throws Exception {
-		return mvc.perform(post(PAY).header(TOKEN_HEADER, token));
+		return mvc.perform(post(PAY).headers(widgetHeaders(token)));
 	}
 
 	private void runWorker() {
@@ -217,7 +217,7 @@ public class CheckoutResultApiTest extends TransactionsTestSupport {
 		pay(s.token()).andExpect(status().isOk());
 		result(s.token()).andExpect(status().isOk());
 
-		mvc.perform(get(SESSION).header(TOKEN_HEADER, s.token())).andExpect(status().isGone());
+		mvc.perform(get(SESSION).headers(widgetHeaders(s.token()))).andExpect(status().isGone());
 		pay(s.token()).andExpect(status().isGone());
 		assertThat(transactions.count()).isEqualTo(1);
 	}
@@ -235,8 +235,8 @@ public class CheckoutResultApiTest extends TransactionsTestSupport {
 	@Test
 	void missingOrWrongTokenIs401() throws Exception {
 		mvc.perform(get(RESULT)).andExpect(status().isUnauthorized());
-		mvc.perform(get(RESULT).header(TOKEN_HEADER, " ")).andExpect(status().isUnauthorized());
-		mvc.perform(get(RESULT).header(TOKEN_HEADER, "chk_unknown")).andExpect(status().isUnauthorized());
+		mvc.perform(get(RESULT).headers(widgetHeaders(" "))).andExpect(status().isUnauthorized());
+		mvc.perform(get(RESULT).headers(widgetHeaders("chk_unknown"))).andExpect(status().isUnauthorized());
 	}
 
 	@Test
@@ -246,12 +246,12 @@ public class CheckoutResultApiTest extends TransactionsTestSupport {
 		Seeded s = seedOpenSession(m, "15.00");
 		pay(s.token()).andExpect(status().isOk());
 
-		var foreign = mvc.perform(get(RESULT).header(TOKEN_HEADER, s.token()).header("Origin", "https://evil.example.net"))
+		var foreign = mvc.perform(get(RESULT).headers(widgetHeaders(s.token())).header("Origin", "https://evil.example.net"))
 				.andExpect(status().isForbidden()).andReturn().getResponse();
 		assertThat(foreign.getHeader("Access-Control-Allow-Origin")).isNull();
 		assertThat(foreign.getContentAsString()).doesNotContain("PENDING").doesNotContain("sessionStatus");
 
-		var allowed = mvc.perform(get(RESULT).header(TOKEN_HEADER, s.token()).header("Origin", SHOP))
+		var allowed = mvc.perform(get(RESULT).headers(widgetHeaders(s.token())).header("Origin", SHOP))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.paymentStatus").value("PENDING")).andReturn()
 				.getResponse();
 		assertThat(allowed.getHeader("Access-Control-Allow-Origin")).isEqualTo(SHOP);
@@ -262,7 +262,7 @@ public class CheckoutResultApiTest extends TransactionsTestSupport {
 	void tenantWithoutAllowedOriginsRejectsAnyOriginOnTheResult() throws Exception {
 		Merchant m = merchantWithAdapter();
 		Seeded s = seedOpenSession(m, "15.00");
-		mvc.perform(get(RESULT).header(TOKEN_HEADER, s.token()).header("Origin", SHOP))
+		mvc.perform(get(RESULT).headers(widgetHeaders(s.token())).header("Origin", SHOP))
 				.andExpect(status().isForbidden());
 	}
 
@@ -302,7 +302,7 @@ public class CheckoutResultApiTest extends TransactionsTestSupport {
 	}
 
 	private ResultActions send(MockHttpServletRequestBuilder req, String token) throws Exception {
-		return mvc.perform(req.header(TOKEN_HEADER, token));
+		return mvc.perform(req.headers(widgetHeaders(token)));
 	}
 
 	@Test

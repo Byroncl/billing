@@ -79,7 +79,7 @@ public class MonthlyLimitConcurrencyTest extends TransactionsTestSupport {
 	}
 
 	private MvcResult pay(String token) throws Exception {
-		return mvc.perform(post(PAY).header(TOKEN_HEADER, token)).andReturn();
+		return mvc.perform(post(PAY).headers(widgetHeaders(token))).andReturn();
 	}
 
 	private long count(String sql, Object... args) {

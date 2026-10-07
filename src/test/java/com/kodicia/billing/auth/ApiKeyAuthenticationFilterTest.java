@@ -87,7 +87,8 @@ class ApiKeyAuthenticationFilterTest {
 	private ApiKey newKey(Tenant t, Set<ApiKeyScope> scopes, Instant expiresAt) {
 		ApiKeySecrets.GeneratedSecret g = new ApiKeySecrets().generate();
 		secret = g.secret();
-		return keys.saveAndFlush(ApiKey.create(t.getId(), "k", scopes, expiresAt, g.prefix(), g.hash()));
+		return keys.saveAndFlush(ApiKey.create(t.getId(), "k", scopes, expiresAt, g.prefix(), g.hash(),
+				Set.of(), new ApiKeySecrets().generatePublicKey()));
 	}
 
 	private ResultActions call(String path, String apiKey) throws Exception {

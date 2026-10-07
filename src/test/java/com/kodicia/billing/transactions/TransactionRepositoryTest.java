@@ -25,7 +25,7 @@ public class TransactionRepositoryTest extends TransactionsTestSupport {
 	void metadataRoundTripsAsJsonObjectOnSessionsAndTransactions() {
 		Merchant m = merchant(ApiKeyScope.TRANSACTIONS_READ);
 		Map<String, Object> metadata = Map.of("plan", "pro", "seats", 3, "nested", Map.of("a", List.of(1, 2)));
-		CheckoutSession s = sessions.saveAndFlush(CheckoutSession.create(m.tenant().getId(), m.tenantGateway().getId(),
+		CheckoutSession s = sessions.saveAndFlush(CheckoutSession.create(m.tenant().getId(), m.key().getId(), m.tenantGateway().getId(),
 				"ext", new BigDecimal("5.00"), null, metadata, "h".repeat(64), Instant.now().plusSeconds(600),
 				Instant.now()));
 		Transaction t = transactions.saveAndFlush(Transaction.create(m.tenant().getId(), m.tenantGateway().getId(),
@@ -43,7 +43,7 @@ public class TransactionRepositoryTest extends TransactionsTestSupport {
 	@Test
 	void nullMetadataIsAllowed() {
 		Merchant m = merchant(ApiKeyScope.TRANSACTIONS_READ);
-		CheckoutSession s = sessions.saveAndFlush(CheckoutSession.create(m.tenant().getId(), m.tenantGateway().getId(),
+		CheckoutSession s = sessions.saveAndFlush(CheckoutSession.create(m.tenant().getId(), m.key().getId(), m.tenantGateway().getId(),
 				"ext", new BigDecimal("5.00"), null, null, "g".repeat(64), Instant.now().plusSeconds(600), Instant.now()));
 		em.clear();
 		assertThat(sessions.findById(s.getId()).orElseThrow().getMetadata()).isNull();

@@ -27,6 +27,7 @@ import com.kodicia.billing.apikeys.usecase.CreateApiKey;
 import com.kodicia.billing.apikeys.usecase.DeactivateApiKey;
 import com.kodicia.billing.apikeys.usecase.GetApiKey;
 import com.kodicia.billing.apikeys.usecase.ListApiKeys;
+import com.kodicia.billing.apikeys.usecase.RotateApiKeyPublicKey;
 import com.kodicia.billing.apikeys.usecase.UpdateApiKey;
 import com.kodicia.billing.shared.GlobalExceptionHandler;
 import com.kodicia.billing.tenants.domain.TenantNotFoundException;
@@ -56,6 +57,7 @@ class ApiKeyControllerTest {
 
 	static final UUID TENANT = UUID.randomUUID();
 	static final String BASE = "/api/v1/tenants/{tenant}/api-keys";
+	static final String PUBLIC_KEY = "kod_pk_AbCdEfGhIjKlMnOpQrStUvWx";
 
 	@Autowired
 	MockMvc mvc;
@@ -72,10 +74,12 @@ class ApiKeyControllerTest {
 	ActivateApiKey activateApiKey;
 	@MockitoBean
 	DeactivateApiKey deactivateApiKey;
+	@MockitoBean
+	RotateApiKeyPublicKey rotateApiKeyPublicKey;
 
 	private static ApiKey key() {
 		ApiKey k = ApiKey.create(7L, "ci", Set.of(ApiKeyScope.USERS_READ, ApiKeyScope.TRANSACTIONS_CREATE), null,
-				"kod_abcdefgh", "SECRETHASHVALUE");
+				"kod_abcdefgh", "SECRETHASHVALUE", Set.of(), PUBLIC_KEY);
 		ReflectionTestUtils.setField(k, "id", 99L);
 		ReflectionTestUtils.setField(k, "version", 3L);
 		return k;
@@ -101,6 +105,7 @@ class ApiKeyControllerTest {
 				.andExpect(jsonPath("$.tenantPublicId").value(TENANT.toString()))
 				.andExpect(jsonPath("$.name").value("ci"))
 				.andExpect(jsonPath("$.keyPrefix").value("kod_abcdefgh"))
+				.andExpect(jsonPath("$.publicKey").value(PUBLIC_KEY))
 				.andExpect(jsonPath("$.secret").value("kod_RAWSECRET"))
 				.andExpect(jsonPath("$.scopes[0]").value("transactions:create"))
 				.andExpect(jsonPath("$.scopes[1]").value("users:read"))
@@ -161,6 +166,7 @@ class ApiKeyControllerTest {
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.publicId").value(k.getPublicId().toString()))
 				.andExpect(jsonPath("$.keyPrefix").value("kod_abcdefgh"))
+				.andExpect(jsonPath("$.publicKey").value(PUBLIC_KEY))
 				.andExpect(jsonPath("$.secret").doesNotExist())
 				.andExpect(jsonPath("$.keyHash").doesNotExist())
 				.andExpect(jsonPath("$.id").doesNotExist())
@@ -267,7 +273,7 @@ class ApiKeyControllerTest {
 	@Test
 	void createPassesAllowedIpsAndReturnsThemSorted() throws Exception {
 		ApiKey k = ApiKey.create(7L, "ci", Set.of(ApiKeyScope.USERS_READ), null, "kod_abcdefgh", "SECRETHASHVALUE",
-				Set.of("203.0.113.7/32", "10.0.0.0/8"));
+				Set.of("203.0.113.7/32", "10.0.0.0/8"), PUBLIC_KEY);
 		when(createApiKey.execute(eq(TENANT), eq("ci"), any(), any(), eq(List.of("203.0.113.7", "10.0.0.0/8"))))
 				.thenReturn(new CreatedApiKey(k, "kod_RAWSECRET"));
 
@@ -369,5 +375,46 @@ class ApiKeyControllerTest {
 	void deleteIsNotAllowed() throws Exception {
 		mvc.perform(delete(BASE + "/{id}", TENANT, UUID.randomUUID())).andExpect(status().isMethodNotAllowed());
 		mvc.perform(delete(BASE, TENANT)).andExpect(status().isMethodNotAllowed());
+	}
+
+	// ---- public key rotation ----
+
+	@Test
+	void rotateReturns200WithTheNewPublicKeyAndNoSecretHashOrId() throws Exception {
+		ApiKey k = key();
+		when(rotateApiKeyPublicKey.execute(TENANT, k.getPublicId())).thenReturn(k);
+
+		mvc.perform(post(BASE + "/{id}/public-key", TENANT, k.getPublicId()))
+				.andExpect(status().isOk())
+				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+				.andExpect(jsonPath("$.publicId").value(k.getPublicId().toString()))
+				.andExpect(jsonPath("$.tenantPublicId").value(TENANT.toString()))
+				.andExpect(jsonPath("$.publicKey").value(PUBLIC_KEY))
+				.andExpect(jsonPath("$.keyPrefix").value("kod_abcdefgh"))
+				.andExpect(jsonPath("$.secret").doesNotExist())
+				.andExpect(jsonPath("$.keyHash").doesNotExist())
+				.andExpect(jsonPath("$.id").doesNotExist())
+				.andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("SECRETHASHVALUE"))));
+	}
+
+	@Test
+	void rotateUnknownKeyOrTenantReturns404() throws Exception {
+		UUID id = UUID.randomUUID();
+		when(rotateApiKeyPublicKey.execute(TENANT, id)).thenThrow(new ApiKeyNotFoundException(id));
+		UUID otherTenant = UUID.randomUUID();
+		when(rotateApiKeyPublicKey.execute(otherTenant, id)).thenThrow(new TenantNotFoundException(otherTenant));
+
+		mvc.perform(post(BASE + "/{id}/public-key", TENANT, id)).andExpect(status().isNotFound())
+				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+		mvc.perform(post(BASE + "/{id}/public-key", otherTenant, id)).andExpect(status().isNotFound());
+	}
+
+	@Test
+	void rotateWithMalformedIdIs400AndOnlyPostIsAllowed() throws Exception {
+		mvc.perform(post(BASE + "/{id}/public-key", TENANT, "nope")).andExpect(status().isBadRequest());
+		mvc.perform(get(BASE + "/{id}/public-key", TENANT, UUID.randomUUID())).andExpect(status().isMethodNotAllowed());
+		mvc.perform(delete(BASE + "/{id}/public-key", TENANT, UUID.randomUUID()))
+				.andExpect(status().isMethodNotAllowed());
+		verify(rotateApiKeyPublicKey, never()).execute(any(), any());
 	}
 }

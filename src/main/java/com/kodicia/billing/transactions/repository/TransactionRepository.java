@@ -11,6 +11,7 @@ import java.util.UUID;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -27,9 +28,24 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long>,
 	long countInWindow(@Param("tenantId") Long tenantId, @Param("statuses") Collection<TransactionStatus> statuses,
 			@Param("from") Instant from, @Param("to") Instant to);
 
-	/** Ids of transactions in {@code status} created before {@code cutoff} that have no job of {@code jobType}. */
+	boolean existsByGatewayClientRef(String gatewayClientRef);
+
+	/**
+	 * Atomically claims the right to run an on-demand status check: stamps {@code last_checked_at = now} only when it was
+	 * never set or is not after {@code notAfter}. Of any number of concurrent callers exactly one gets 1.
+	 */
+	@org.springframework.transaction.annotation.Transactional
+	@Modifying(flushAutomatically = true)
+	@Query("update Transaction t set t.lastCheckedAt = :now where t.id = :id "
+			+ "and (t.lastCheckedAt is null or t.lastCheckedAt <= :notAfter)")
+	int claimStatusCheck(@Param("id") Long id, @Param("now") Instant now, @Param("notAfter") Instant notAfter);
+
+	/**
+	 * Ids of transactions in {@code status} created before {@code cutoff} that have no job of {@code jobType}. Link
+	 * transactions (they carry a gateway client ref) are verified, never charged, so they are excluded.
+	 */
 	@Query("select t.id from Transaction t where t.status = :status and t.createdAt < :cutoff "
-			+ "and not exists (select j.id from OutboxJob j where j.type = :jobType and j.aggregateId = t.id) "
+			+ "and t.gatewayClientRef is null and not exists (select j.id from OutboxJob j where j.type = :jobType and j.aggregateId = t.id) "
 			+ "order by t.createdAt")
 	List<Long> findPendingWithoutJob(@Param("status") TransactionStatus status, @Param("cutoff") Instant cutoff,
 			@Param("jobType") String jobType, Pageable pageable);

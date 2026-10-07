@@ -50,11 +50,12 @@ public class CheckoutSessionService {
 	}
 
 	/**
-	 * Creates an OPEN session after validating metadata size, gateway availability (409) and tenant limits (422).
+	 * Creates an OPEN session, remembering the API key that created it (the widget public key is checked against it),
+	 * after validating metadata size, gateway availability (409) and tenant limits (422).
 	 * Only the token's SHA-256 hash is persisted.
 	 */
 	@Transactional
-	public Created create(Long tenantId, String externalId, BigDecimal amount, String description,
+	public Created create(Long tenantId, Long apiKeyId, String externalId, BigDecimal amount, String description,
 			String gatewayCode, Map<String, Object> metadata, int expiresInSeconds) {
 		// First statement of the transaction: serializes the limit check with every other creation or payment.
 		tenantLock.acquire(tenantId);
@@ -65,7 +66,7 @@ public class CheckoutSessionService {
 		CheckoutTokens.GeneratedToken token = tokens.generate();
 		// Microsecond precision, as stored: the creation response then equals what is read back (idempotent replays).
 		Instant now = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
-		CheckoutSession saved = sessions.save(CheckoutSession.create(tenantId, gateway.getId(), externalId,
+		CheckoutSession saved = sessions.save(CheckoutSession.create(tenantId, apiKeyId, gateway.getId(), externalId,
 				normalized, description, metadata, token.hash(), now.plus(Duration.ofSeconds(expiresInSeconds)), now));
 		return new Created(saved, gateway, token.token());
 	}

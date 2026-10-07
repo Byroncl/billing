@@ -59,7 +59,11 @@ abstract class PgIntegrationTest {
 	CredentialsCipher cipher;
 
 	/** A committed tenant with an API key, one catalog gateway enabled for it, and the secret of the key. */
-	record Merchant(Tenant tenant, String apiKey, Gateway gateway, TenantGateway tenantGateway) {
+	record Merchant(Tenant tenant, String apiKey, Gateway gateway, TenantGateway tenantGateway, ApiKey key) {
+
+		String publicKey() {
+			return key.getPublicKey();
+		}
 
 		Long id() {
 			return tenant.getId();
@@ -76,12 +80,13 @@ abstract class PgIntegrationTest {
 		Tenant tenant = tenants.saveAndFlush(
 				Tenant.create("Acme", "pg-" + UUID.randomUUID(), null, null, UUID.randomUUID() + "@t.com"));
 		ApiKeySecrets.GeneratedSecret g = new ApiKeySecrets().generate();
-		keys.saveAndFlush(ApiKey.create(tenant.getId(), "key", Set.of(scopes), null, g.prefix(), g.hash()));
+		ApiKey key = keys.saveAndFlush(ApiKey.create(tenant.getId(), "key", Set.of(scopes), null, g.prefix(), g.hash(),
+				Set.of(), new ApiKeySecrets().generatePublicKey()));
 		Gateway gateway = gateways.saveAndFlush(
 				Gateway.create("GW" + UUID.randomUUID().toString().substring(0, 12), "Gateway name", null));
 		TenantGateway tg = tenantGateways.saveAndFlush(
 				TenantGateway.create(tenant.getId(), gateway, cipher.encrypt("{\"apiKey\":\"gw-secret\"}")));
-		Merchant m = new Merchant(tenant, g.secret(), gateway, tg);
+		Merchant m = new Merchant(tenant, g.secret(), gateway, tg, key);
 		created.add(m);
 		return m;
 	}

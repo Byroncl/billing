@@ -60,7 +60,11 @@ public class IdempotencyKeyConcurrencyTest extends TransactionsTestSupport {
 	}
 
 	private MvcResult send(String key, String amount) throws Exception {
-		return mvc.perform(post(SESSIONS).header(KEY_HEADER, merchant.apiKey()).header("Idempotency-Key", key)
+		return send(merchant, key, amount);
+	}
+
+	private MvcResult send(Merchant as, String key, String amount) throws Exception {
+		return mvc.perform(post(SESSIONS).header(KEY_HEADER, as.apiKey()).header("Idempotency-Key", key)
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"externalId\":\"race\",\"amount\":" + amount + ",\"gatewayCode\":\"" + merchant.code()
 						+ "\"}"))
@@ -124,6 +128,67 @@ public class IdempotencyKeyConcurrencyTest extends TransactionsTestSupport {
 	}
 
 	@Test
+	void oneStringRacedByTwoApiKeysCreatesExactlyOneSessionPerKey() throws Exception {
+		Merchant keyA = merchant;
+		Merchant keyB = siblingKey(merchant, ApiKeyScope.TRANSACTIONS_CREATE, ApiKeyScope.TRANSACTIONS_READ);
+		int threads = 8;
+		ExecutorService pool = Executors.newFixedThreadPool(threads);
+		CountDownLatch ready = new CountDownLatch(threads);
+		CountDownLatch go = new CountDownLatch(1);
+		List<Future<MvcResult>> futures = new ArrayList<>();
+		for (int i = 0; i < threads; i++) {
+			Merchant as = i % 2 == 0 ? keyA : keyB;
+			futures.add(pool.submit(() -> {
+				ready.countDown();
+				go.await();
+				return send(as, "cross-key", "10.00");
+			}));
+		}
+		ready.await();
+		go.countDown();
+		List<MvcResult> results = new ArrayList<>();
+		for (Future<MvcResult> f : futures) {
+			results.add(f.get(30, TimeUnit.SECONDS));
+		}
+		pool.shutdown();
+
+		Long tenantId = merchant.tenant().getId();
+		assertThat(count("select count(*) from checkout_sessions where tenant_id = ?", tenantId)).isEqualTo(2);
+		assertThat(count("select count(*) from idempotency_keys where tenant_id = ?", tenantId)).isEqualTo(2);
+		assertThat(count("select count(distinct api_key_id) from idempotency_keys where tenant_id = ?", tenantId))
+				.isEqualTo(2);
+		// Per key: exactly one creator, and every other response is a 409 or a replay of THAT key's session.
+		String[] tokens = new String[2];
+		for (int k = 0; k < 2; k++) {
+			List<MvcResult> mine = new ArrayList<>();
+			for (int i = k; i < threads; i += 2) {
+				mine.add(results.get(i));
+			}
+			List<MvcResult> created = mine.stream().filter(
+					r -> r.getResponse().getStatus() == 201 && r.getResponse().getHeader("Idempotent-Replayed") == null)
+					.toList();
+			assertThat(created).as("key %d creates exactly once", k).hasSize(1);
+			tokens[k] = JSON.readTree(created.get(0).getResponse().getContentAsString()).get("token").asString();
+			for (MvcResult r : mine) {
+				assertThat(r.getResponse().getStatus()).isIn(201, 409);
+				if (r.getResponse().getStatus() == 201) {
+					assertThat(JSON.readTree(r.getResponse().getContentAsString()).get("token").asString())
+							.isEqualTo(tokens[k]);
+				}
+			}
+		}
+		assertThat(tokens[0]).isNotEqualTo(tokens[1]);
+		// After the race each key replays its own session.
+		for (int k = 0; k < 2; k++) {
+			MvcResult retry = send(k == 0 ? keyA : keyB, "cross-key", "10.00");
+			assertThat(retry.getResponse().getStatus()).isEqualTo(201);
+			assertThat(retry.getResponse().getHeader("Idempotent-Replayed")).isEqualTo("true");
+			assertThat(JSON.readTree(retry.getResponse().getContentAsString()).get("token").asString())
+					.isEqualTo(tokens[k]);
+		}
+	}
+
+	@Test
 	void aRequestRacingAnUncommittedKeyIs409AndLeavesNoSessionBehind() throws Exception {
 		Seeded other = seedOpenSession(merchant, "5.00");
 		Long tenantId = merchant.tenant().getId();
@@ -134,9 +199,9 @@ public class IdempotencyKeyConcurrencyTest extends TransactionsTestSupport {
 
 		// "First request still being processed": its key row exists but is not committed yet.
 		Future<?> holder = pool.submit(() -> tx.executeWithoutResult(s -> {
-			jdbc.update("insert into idempotency_keys (tenant_id, idem_key, request_hash, checkout_session_id, "
-					+ "token_encrypted, created_at, expires_at) values (?, ?, ?, ?, ?, ?, ?)", tenantId, "busy-key",
-					"0".repeat(64), other.session().getId(), "x", Timestamp.from(Instant.now()),
+			jdbc.update("insert into idempotency_keys (tenant_id, api_key_id, idem_key, request_hash, "
+					+ "checkout_session_id, token_encrypted, created_at, expires_at) values (?, ?, ?, ?, ?, ?, ?, ?)",
+					tenantId, merchant.key().getId(), "busy-key", "0".repeat(64), other.session().getId(), "x", Timestamp.from(Instant.now()),
 					Timestamp.from(Instant.now().plusSeconds(3600)));
 			inserted.countDown();
 			try {

@@ -22,6 +22,6 @@ public class CheckoutSessionLookupAdapter implements CheckoutSessionLookup {
 	public Optional<CheckoutSessionAccess> findByTokenHash(String tokenHash) {
 		return sessions.findByTokenHash(tokenHash).map(s -> new CheckoutSessionAccess(s.getId(), s.getPublicId(),
 				s.getTenantId(), CheckoutSessionAccess.State.valueOf(s.getStatus().name()), s.getExpiresAt(),
-				s.getCompletedAt()));
+				s.getCompletedAt(), s.getApiKeyId()));
 	}
 }

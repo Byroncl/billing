@@ -24,7 +24,10 @@ public final class PostgresSupport {
 	public static synchronized PostgreSQLContainer container() {
 		if (container == null) {
 			PostgreSQLContainer c = new PostgreSQLContainer(IMAGE).withDatabaseName("kodicia_billing_it")
-					.withUsername("kodicia").withPassword("kodicia");
+					.withUsername("kodicia").withPassword("kodicia")
+					// Every distinct cached Spring context keeps its own Hikari pool (10 connections): the default of
+					// 100 connections ran out once the suite had about ten contexts.
+					.withCommand("postgres", "-c", "max_connections=300");
 			c.start();
 			container = c;
 		}

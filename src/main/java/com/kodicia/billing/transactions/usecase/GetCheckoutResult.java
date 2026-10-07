@@ -1,38 +1,104 @@
 package com.kodicia.billing.transactions.usecase;
 
+import com.kodicia.billing.gateways.domain.TenantGateway;
+import com.kodicia.billing.transactions.adapter.GatewayFlow;
+import com.kodicia.billing.transactions.adapter.PaymentGatewayRegistry;
 import com.kodicia.billing.transactions.domain.CheckoutSession;
 import com.kodicia.billing.transactions.domain.CheckoutSessionGoneException;
 import com.kodicia.billing.transactions.domain.CheckoutSessionStatus;
 import com.kodicia.billing.transactions.domain.Transaction;
+import com.kodicia.billing.transactions.domain.TransactionStatus;
 import com.kodicia.billing.transactions.dto.CheckoutResultResponse;
+import com.kodicia.billing.transactions.dto.PaymentAction;
+import com.kodicia.billing.transactions.payphone.PayphoneProperties;
 import com.kodicia.billing.transactions.repository.CheckoutSessionRepository;
 import com.kodicia.billing.transactions.repository.TransactionRepository;
+import com.kodicia.billing.transactions.service.GatewayResolver;
+import com.kodicia.billing.transactions.service.LinkPaymentVerifier;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.Set;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Read-only outcome of the authenticated session for the widget. Whether the session may still be read (window,
- * state, origin) was decided by the checkout filter; this only refuses a session that is gone or CANCELLED.
+ * Outcome of the authenticated session for the widget. Whether the session may still be read (window, state, origin)
+ * was decided by the checkout filter; this only refuses a session that is gone or CANCELLED.
+ *
+ * <p>For a link-based payment that is still PENDING it adds the {@code action} (while the link has not expired) and runs
+ * an ON-DEMAND status check against the gateway so the customer sees the outcome quickly. The check is throttled to one
+ * per {@code on-demand-interval} per transaction by an atomic conditional update of {@code last_checked_at}, so
+ * concurrent polls cannot stampede the gateway. Not a database transaction as a whole: the gateway call runs with none
+ * open. A failed check is ignored: the answer simply stays PENDING.
  */
 @Component
 public class GetCheckoutResult {
 
 	private final CheckoutSessionRepository sessions;
 	private final TransactionRepository transactions;
+	private final GatewayResolver gateways;
+	private final PaymentGatewayRegistry registry;
+	private final LinkPaymentVerifier verifier;
+	private final PayphoneProperties properties;
+	private final Clock clock;
 
-	public GetCheckoutResult(CheckoutSessionRepository sessions, TransactionRepository transactions) {
+	public GetCheckoutResult(CheckoutSessionRepository sessions, TransactionRepository transactions,
+			GatewayResolver gateways, PaymentGatewayRegistry registry, LinkPaymentVerifier verifier,
+			PayphoneProperties properties, Clock clock) {
 		this.sessions = sessions;
 		this.transactions = transactions;
+		this.gateways = gateways;
+		this.registry = registry;
+		this.verifier = verifier;
+		this.properties = properties;
+		this.clock = clock;
 	}
 
 	/** @throws CheckoutSessionGoneException when the session no longer exists or was cancelled */
-	@Transactional(readOnly = true)
 	public CheckoutResultResponse execute(Long sessionId) {
 		CheckoutSession session = sessions.findById(sessionId).orElseThrow(CheckoutSessionGoneException::new);
 		if (session.getStatus() == CheckoutSessionStatus.CANCELLED) {
 			throw new CheckoutSessionGoneException();
 		}
-		return CheckoutResultResponse.from(session, transactions.findByCheckoutSessionId(session.getId())
-				.map(Transaction::getStatus).orElse(null));
+		Transaction transaction = transactions.findByCheckoutSessionId(session.getId()).orElse(null);
+		if (transaction == null) {
+			return CheckoutResultResponse.from(session, null);
+		}
+		PaymentAction action = null;
+		if (transaction.getStatus() == TransactionStatus.PENDING && isLive(transaction)) {
+			transaction = checkOnDemand(transaction);
+			if (transaction.getStatus() == TransactionStatus.PENDING) {
+				action = PaymentAction.openUrl(transaction.getPaymentUrl(), transaction.getPaymentExpiresAt());
+			}
+		}
+		return CheckoutResultResponse.from(session, transaction.getStatus(), action);
+	}
+
+	/** A link transaction whose link exists and has not expired. */
+	private boolean isLive(Transaction t) {
+		return t.getGatewayClientRef() != null && t.getPaymentUrl() != null && t.getPaymentExpiresAt() != null
+				&& clock.instant().isBefore(t.getPaymentExpiresAt());
+	}
+
+	private Transaction checkOnDemand(Transaction transaction) {
+		try {
+			Instant now = clock.instant();
+			if (transactions.claimStatusCheck(transaction.getId(), now, now.minus(properties.onDemandInterval())) != 1) {
+				return transaction;
+			}
+			TenantGateway gateway = gateways.byIds(Set.of(transaction.getTenantGatewayId()))
+					.get(transaction.getTenantGatewayId());
+			if (gateway == null || !isLink(gateway)) {
+				return transaction;
+			}
+			verifier.check(transaction, gateway);
+			return transactions.findById(transaction.getId()).orElse(transaction);
+		}
+		catch (RuntimeException e) {
+			return transaction;
+		}
+	}
+
+	private boolean isLink(TenantGateway gateway) {
+		return registry.find(gateway.getGateway().getCode()).map(a -> a.flow() == GatewayFlow.LINK).orElse(false);
 	}
 }
