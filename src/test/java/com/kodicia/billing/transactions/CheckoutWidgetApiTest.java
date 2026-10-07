@@ -24,7 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.web.servlet.ResultActions;
 
-class CheckoutWidgetApiTest extends TransactionsTestSupport {
+public class CheckoutWidgetApiTest extends TransactionsTestSupport {
 
 	static final String SESSION = "/api/v1/checkout/session";
 	static final String PAY = SESSION + "/pay";

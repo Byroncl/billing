@@ -31,7 +31,7 @@ import tools.jackson.databind.json.JsonMapper;
  * row it creates is removed afterwards because these tests are not rolled back.
  */
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
-class IdempotencyKeyConcurrencyTest extends TransactionsTestSupport {
+public class IdempotencyKeyConcurrencyTest extends TransactionsTestSupport {
 
 	static final JsonMapper JSON = JsonMapper.builder().build();
 

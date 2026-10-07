@@ -27,7 +27,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /** Idempotency-Key on POST /api/v1/merchant/checkout-sessions (rolled back per test; races live in a committed test). */
 @ExtendWith(OutputCaptureExtension.class)
-class IdempotencyKeyApiTest extends TransactionsTestSupport {
+public class IdempotencyKeyApiTest extends TransactionsTestSupport {
 
 	static final String IDEM = "Idempotency-Key";
 	static final String REPLAYED = "Idempotent-Replayed";

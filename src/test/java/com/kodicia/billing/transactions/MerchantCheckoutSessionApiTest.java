@@ -21,7 +21,7 @@ import org.springframework.test.web.servlet.ResultActions;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-class MerchantCheckoutSessionApiTest extends TransactionsTestSupport {
+public class MerchantCheckoutSessionApiTest extends TransactionsTestSupport {
 
 	static final JsonMapper JSON = JsonMapper.builder().build();
 

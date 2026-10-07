@@ -34,12 +34,14 @@ public class TenantLockRepository {
 	}
 
 	/**
-	 * Locks the tenant row itself by its internal id, through a native statement so that no code of the tenants
-	 * module is involved and no entity is loaded.
+	 * Locks the tenant row itself by its internal id. Only the id is selected (no entity is loaded), but the query is
+	 * JPQL on purpose: Hibernate applies the lock timeout hint to JPQL/entity queries only. A native
+	 * {@code select ... for update} silently ignored it on PostgreSQL and waited for the holder without bound.
 	 */
 	@Transactional(propagation = Propagation.MANDATORY)
 	public void lockTenantRow(Long tenantId, int timeoutMillis) {
-		entityManager.createNativeQuery("select id from tenants where id = :id for update")
-				.setParameter("id", tenantId).setHint(LOCK_TIMEOUT, timeoutMillis).getResultList();
+		entityManager.createQuery("select t.id from Tenant t where t.id = :id", Long.class)
+				.setParameter("id", tenantId).setLockMode(LockModeType.PESSIMISTIC_WRITE)
+				.setHint(LOCK_TIMEOUT, timeoutMillis).getResultList();
 	}
 }

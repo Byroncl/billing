@@ -30,7 +30,7 @@ import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
-class ReportsServiceTest extends ReportsTestSupport {
+public class ReportsServiceTest extends ReportsTestSupport {
 
 	// 2026-02-15 07:00 local: the current month is February.
 	static final Instant NOW = Instant.parse("2026-02-15T12:00:00Z");

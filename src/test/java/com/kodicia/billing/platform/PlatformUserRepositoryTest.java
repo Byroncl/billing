@@ -17,7 +17,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 /** Mapping against the real V12 migration (ddl-auto=validate), constraints and the per-request liveness query. */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-class PlatformUserRepositoryTest {
+public class PlatformUserRepositoryTest {
 
 	@Autowired
 	PlatformUserRepository repository;

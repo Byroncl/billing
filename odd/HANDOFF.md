@@ -6,7 +6,8 @@ Snapshot to continue the work from another machine. Last updated 2026-10-06, aft
 Backend for a payment gateway provider (Ecuador only, USD only). Kodicia integrates payment gateways and enables them per customer (tenant). Spring Boot 4.1.1, Java 21, Maven, Flyway, PostgreSQL (tests run on H2). Layers per module: controller, usecase, service, domain, repository, dto (adapter only for gateways).
 
 ## Run it
-- JDK 21 and the Maven wrapper (`./mvnw`). Tests: `./mvnw -B test` (767 tests, all green at `a011e26`).
+- JDK 21 and the Maven wrapper (`./mvnw`). Tests: `./mvnw -B test` (H2, no Docker needed; 1064 tests green at T21, tests tagged `postgres` are excluded by the `excludedGroups` pom property).
+- Real PostgreSQL tests (needs Docker; Testcontainers starts its own throwaway `postgres:16-alpine` on a random port): `./mvnw -B test -Dgroups=postgres -DexcludedGroups=` (358 tests, about 1 minute). They live in `src/test/java/com/kodicia/billing/postgres` (`Pg*Test`: thin subclasses re-running the existing H2 tests on PostgreSQL, plus PostgreSQL-only tests). The EXPLAIN report is written to `target/postgres-explain.txt`. Never point it at an existing container: it never reuses one.
 - Environment variables:
   - `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`: PostgreSQL (defaults: `jdbc:postgresql://localhost:5432/kodicia_billing`, user and password `kodicia`).
   - `GATEWAY_CREDENTIALS_KEY`: base64 of 32 random bytes (for example `openssl rand -base64 32`). The app refuses to start without it; it encrypts gateway credentials and webhook secrets.

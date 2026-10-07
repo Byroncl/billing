@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.ResultActions;
 
-class MerchantReportsApiTest extends ReportsTestSupport {
+public class MerchantReportsApiTest extends ReportsTestSupport {
 
 	static final String REPORTS = "/api/v1/merchant/reports";
 	static final String FEB = "?from=" + FEB_FROM + "&to=" + FEB_TO;

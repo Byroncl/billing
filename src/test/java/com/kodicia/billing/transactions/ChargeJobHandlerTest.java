@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /** The CHARGE job handler: gateway outcomes, transient errors, the doubtful path and the idempotency key. */
-class ChargeJobHandlerTest extends TransactionsTestSupport {
+public class ChargeJobHandlerTest extends TransactionsTestSupport {
 
 	@Autowired
 	ChargeJobHandler handler;

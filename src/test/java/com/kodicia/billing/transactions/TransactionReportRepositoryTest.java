@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /** The aggregate queries run in the database (GROUP BY) and are scoped to one tenant and a half-open range. */
-class TransactionReportRepositoryTest extends ReportsTestSupport {
+public class TransactionReportRepositoryTest extends ReportsTestSupport {
 
 	static final long GUAYAQUIL_OFFSET_SECONDS = -5 * 3600;
 

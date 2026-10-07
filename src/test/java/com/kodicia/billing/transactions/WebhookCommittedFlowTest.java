@@ -35,7 +35,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /** Webhooks end to end with REAL commits: atomic enqueue, delivery outside any DB transaction, retries, no leaks. */
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
-class WebhookCommittedFlowTest extends TransactionsTestSupport {
+public class WebhookCommittedFlowTest extends TransactionsTestSupport {
 
 	static final String SECRET = "whsec_committed_flow_secret";
 	static final String URL = "https://hooks.example.com/in/private-token-xyz";

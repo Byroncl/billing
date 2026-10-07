@@ -20,7 +20,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-class GatewayRepositoryTest {
+public class GatewayRepositoryTest {
 
 	@Autowired
 	GatewayRepository gateways;

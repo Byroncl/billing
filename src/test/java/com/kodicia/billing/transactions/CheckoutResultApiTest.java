@@ -27,7 +27,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /** {@code GET /api/v1/checkout/session/result}: how the widget learns the payment outcome after paying. */
-class CheckoutResultApiTest extends TransactionsTestSupport {
+public class CheckoutResultApiTest extends TransactionsTestSupport {
 
 	static final String RESULT = "/api/v1/checkout/session/result";
 	static final String SESSION = "/api/v1/checkout/session";

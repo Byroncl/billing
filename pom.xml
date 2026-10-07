@@ -32,6 +32,9 @@
 		<scalar.version>0.6.78</scalar.version>
 		<!-- Not managed by the Spring Boot BOM, so pinned here. Used only for the platform access tokens (HS256). -->
 		<nimbus-jose-jwt.version>10.10</nimbus-jose-jwt.version>
+		<!-- JUnit tags excluded from the default run: tests tagged "postgres" need Docker (real PostgreSQL via
+		     Testcontainers). Run them with: ./mvnw -B test -Dgroups=postgres -DexcludedGroups= -->
+		<excludedGroups>postgres</excludedGroups>
 	</properties>
 	<dependencies>
 		<dependency>
@@ -120,6 +123,17 @@
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-webmvc-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<!-- Real PostgreSQL for the "postgres" test group (versions managed by the Spring Boot BOM: Testcontainers 2.x). -->
+		<dependency>
+			<groupId>org.testcontainers</groupId>
+			<artifactId>testcontainers-postgresql</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.testcontainers</groupId>
+			<artifactId>testcontainers-junit-jupiter</artifactId>
 			<scope>test</scope>
 		</dependency>
 	</dependencies>

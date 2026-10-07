@@ -24,7 +24,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 /** The tenant lock wait is bounded: a request that cannot get it answers 503 and writes nothing. */
 @TestPropertySource(properties = "kodicia.limits.lock-timeout-ms=500")
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
-class TenantLockTimeoutTest extends TransactionsTestSupport {
+public class TenantLockTimeoutTest extends TransactionsTestSupport {
 
 	@Autowired
 	PlatformTransactionManager transactionManager;

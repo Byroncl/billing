@@ -36,7 +36,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * run in their own database transactions, as in production.
  */
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
-class ChargeCommittedFlowTest extends TransactionsTestSupport {
+public class ChargeCommittedFlowTest extends TransactionsTestSupport {
 
 	@Autowired
 	OutboxWorker worker;

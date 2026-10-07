@@ -15,7 +15,7 @@ import java.time.Instant;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
-class PendingTransactionReconcilerTest extends TransactionsTestSupport {
+public class PendingTransactionReconcilerTest extends TransactionsTestSupport {
 
 	@Autowired
 	PendingTransactionReconciler reconciler;

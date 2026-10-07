@@ -33,7 +33,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  */
 @SpringBootTest
 @Import(OutboxWorkerTest.Config.class)
-class OutboxWorkerTest {
+public class OutboxWorkerTest {
 
 	static final Instant START = Instant.parse("2026-03-01T10:00:00Z");
 

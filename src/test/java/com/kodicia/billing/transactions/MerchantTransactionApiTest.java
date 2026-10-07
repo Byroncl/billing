@@ -13,7 +13,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.web.servlet.ResultActions;
 
-class MerchantTransactionApiTest extends TransactionsTestSupport {
+public class MerchantTransactionApiTest extends TransactionsTestSupport {
 
 	static final Instant T0 = Instant.parse("2026-01-10T10:00:00Z");
 

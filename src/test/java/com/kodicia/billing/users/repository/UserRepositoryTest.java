@@ -23,7 +23,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-class UserRepositoryTest {
+public class UserRepositoryTest {
 
 	@Autowired
 	UserRepository repository;

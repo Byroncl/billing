@@ -10,7 +10,7 @@ import java.time.Instant;
  * Fixture shared by the reports tests (it lives in this package because the seeding support is package-private).
  * Guayaquil is UTC-5 all year, so local midnight is 05:00Z.
  */
-abstract class ReportsTestSupport extends TransactionsTestSupport {
+public abstract class ReportsTestSupport extends TransactionsTestSupport {
 
 	/** February 2026 in Guayaquil: {@code [2026-02-01T00:00-05:00, 2026-03-01T00:00-05:00)}. */
 	static final Instant FEB_FROM = Instant.parse("2026-02-01T05:00:00Z");

@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 
-class TransactionRepositoryTest extends TransactionsTestSupport {
+public class TransactionRepositoryTest extends TransactionsTestSupport {
 
 	@Autowired
 	EntityManager em;

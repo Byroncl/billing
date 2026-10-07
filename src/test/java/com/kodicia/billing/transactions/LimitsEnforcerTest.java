@@ -16,7 +16,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import org.junit.jupiter.api.Test;
 
-class LimitsEnforcerTest extends TransactionsTestSupport {
+public class LimitsEnforcerTest extends TransactionsTestSupport {
 
 	// 2026-03-01T03:30Z is still Feb 28 22:30 in Guayaquil (UTC-5).
 	static final Instant LATE_FEB_LOCAL = Instant.parse("2026-03-01T03:30:00Z");

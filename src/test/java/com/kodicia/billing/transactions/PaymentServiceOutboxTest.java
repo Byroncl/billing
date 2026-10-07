@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /** The CHARGE job is written together with the PENDING transaction (rollback atomicity: ChargeCommittedFlowTest). */
-class PaymentServiceOutboxTest extends TransactionsTestSupport {
+public class PaymentServiceOutboxTest extends TransactionsTestSupport {
 
 	@Autowired
 	PaymentService payments;

@@ -19,7 +19,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-class TenantRepositoryTest {
+public class TenantRepositoryTest {
 
 	@Autowired
 	TenantRepository repository;

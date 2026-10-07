@@ -25,7 +25,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-class ApiKeyRepositoryTest {
+public class ApiKeyRepositoryTest {
 
 	@Autowired
 	ApiKeyRepository repository;

@@ -39,7 +39,7 @@ import org.springframework.transaction.annotation.Transactional;
 @AutoConfigureMockMvc
 @Import({ FakeGatewayAdapter.Adapters.class, FakeWebhookInfra.Fakes.class })
 @Transactional
-abstract class TransactionsTestSupport {
+public abstract class TransactionsTestSupport {
 
 	static final String KEY_HEADER = "X-API-Key";
 	static final String TOKEN_HEADER = "X-Checkout-Token";

@@ -36,7 +36,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <p>Verified on H2 only: PostgreSQL behaviour of the lock is not verified (T18).
  */
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
-class MonthlyLimitConcurrencyTest extends TransactionsTestSupport {
+public class MonthlyLimitConcurrencyTest extends TransactionsTestSupport {
 
 	private static final String PAY = "/api/v1/checkout/session/pay";
 

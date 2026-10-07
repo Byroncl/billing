@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /** A WEBHOOK job is queued with the final status (rollback atomicity: WebhookCommittedFlowTest). */
-class WebhookEnqueueTest extends TransactionsTestSupport {
+public class WebhookEnqueueTest extends TransactionsTestSupport {
 
 	@Autowired
 	PaymentService payments;
