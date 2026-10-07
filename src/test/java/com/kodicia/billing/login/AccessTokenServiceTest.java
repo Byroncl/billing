@@ -211,8 +211,14 @@ class AccessTokenServiceTest {
 		assertThat(service.verify(parts[0] + "." + parts[1] + ".")).as("signature stripped").isEmpty();
 		assertThat(service.verify(parts[0] + "." + parts[1] + "." + TestJwts.b64("garbage"))).as("garbage sig")
 				.isEmpty();
-		char last = parts[2].charAt(parts[2].length() - 1);
-		String flipped = parts[2].substring(0, parts[2].length() - 1) + (last == 'A' ? 'B' : 'A');
+		// Flip one bit of a middle BYTE of the decoded signature: editing the last base64url character is not
+		// deterministic because its low bits are padding that a lenient decoder ignores.
+		byte[] signature = Base64.getUrlDecoder().decode(parts[2]);
+		byte[] tamperedSignature = signature.clone();
+		tamperedSignature[16] ^= 0x01;
+		assertThat(tamperedSignature).as("decoded bytes really differ").isNotEqualTo(signature);
+		String flipped = Base64.getUrlEncoder().withoutPadding().encodeToString(tamperedSignature);
+		assertThat(flipped).as("tampered signature text differs").isNotEqualTo(parts[2]);
 		assertThat(service.verify(parts[0] + "." + parts[1] + "." + flipped)).as("one bit of the signature").isEmpty();
 	}
 
