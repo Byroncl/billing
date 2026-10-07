@@ -9,8 +9,10 @@ import java.time.Instant;
 public record SummaryResponse(
 		@Schema(description = "Start of the period (inclusive).") Instant from,
 		@Schema(description = "End of the period (exclusive).") Instant to,
-		StatusTotalResponse pending, StatusTotalResponse approved, StatusTotalResponse declined,
-		StatusTotalResponse failed,
+		@Schema(description = "Transactions still in flight: PENDING, QUEUED and AWAITING_PAYMENT together.") StatusTotalResponse pending,
+		StatusTotalResponse approved, StatusTotalResponse declined, StatusTotalResponse failed,
+		@Schema(description = "Payments reported as canceled (CANCELED). Not part of the approval rate.") StatusTotalResponse canceled,
+		@Schema(description = "Payments that expired without being paid (EXPIRED). Not part of the approval rate.") StatusTotalResponse expired,
 		@Schema(description = "Transactions in the period, in any status.", example = "18") long totalCount,
 		@Schema(description = "Sum in USD of the approved transactions.", example = "345.50") BigDecimal approvedAmount,
 		@Schema(description = "approved / (approved + declined + failed) by count, as a fraction (0.6667 = 66.67%). "
@@ -21,7 +23,8 @@ public record SummaryResponse(
 	public static SummaryResponse from(Instant from, Instant to, Summary s) {
 		return new SummaryResponse(from, to, StatusTotalResponse.from(s.pending()),
 				StatusTotalResponse.from(s.approved()), StatusTotalResponse.from(s.declined()),
-				StatusTotalResponse.from(s.failed()), s.totalCount(), s.approvedAmount(), s.approvalRate(),
+				StatusTotalResponse.from(s.failed()), StatusTotalResponse.from(s.canceled()),
+				StatusTotalResponse.from(s.expired()), s.totalCount(), s.approvedAmount(), s.approvalRate(),
 				s.averageApprovedTicket());
 	}
 }

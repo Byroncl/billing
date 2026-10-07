@@ -172,7 +172,7 @@ public class SecondProviderContractTest extends TransactionsTestSupport {
 		mvc.perform(post(PAY).headers(widgetHeaders(s.token()))).andExpect(status().isOk());
 
 		mvc.perform(get(RESULT).headers(widgetHeaders(s.token()))).andExpect(status().isOk())
-				.andExpect(jsonPath("$.paymentStatus").value("PENDING"))
+				.andExpect(jsonPath("$.paymentStatus").value("AWAITING_PAYMENT"))
 				.andExpect(jsonPath("$.action.type").value("OPEN_URL"));
 		assertThat(acme.queries).as("first poll checks").hasSize(1);
 

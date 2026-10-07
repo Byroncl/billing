@@ -5,8 +5,8 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import java.math.BigDecimal;
 import java.time.Instant;
 
-@Schema(description = "Usage of the tenant's configured limits in the current Guayaquil calendar month. Only PENDING "
-		+ "and APPROVED transactions count, exactly as when a charge is checked against the limits.")
+@Schema(description = "Usage of the tenant's configured limits in the current Guayaquil calendar month. Only in-flight "
+		+ "(PENDING, QUEUED, AWAITING_PAYMENT) and APPROVED transactions count, exactly as when a charge is checked against the limits.")
 public record LimitsUsageResponse(
 		@Schema(description = "Start of the current month (inclusive).") Instant periodStart,
 		@Schema(description = "End of the current month (exclusive).") Instant periodEnd,

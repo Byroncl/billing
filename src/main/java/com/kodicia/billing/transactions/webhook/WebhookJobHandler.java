@@ -9,7 +9,6 @@ import com.kodicia.billing.outbox.JobOutcome;
 import com.kodicia.billing.outbox.OutboxJob;
 import com.kodicia.billing.outbox.OutboxJobHandler;
 import com.kodicia.billing.transactions.domain.Transaction;
-import com.kodicia.billing.transactions.domain.TransactionStatus;
 import com.kodicia.billing.transactions.repository.TransactionRepository;
 import com.kodicia.billing.transactions.service.GatewayResolver;
 import java.math.RoundingMode;
@@ -45,8 +44,6 @@ public class WebhookJobHandler implements OutboxJobHandler {
 
 	static final String USER_AGENT = "Kodicia-Webhooks/1";
 	private static final int MAX_ADDRESSES_TRIED = 3;
-	private static final Set<TransactionStatus> FINAL = Set.of(TransactionStatus.APPROVED,
-			TransactionStatus.DECLINED, TransactionStatus.FAILED);
 
 	private final TransactionRepository transactions;
 	private final TenantSettingsRepository settings;
@@ -87,7 +84,7 @@ public class WebhookJobHandler implements OutboxJobHandler {
 			return JobOutcome.skipped();
 		}
 		Transaction transaction = transactions.findById(job.getAggregateId()).orElse(null);
-		if (transaction == null || !FINAL.contains(transaction.getStatus())) {
+		if (transaction == null || !transaction.getStatus().isFinal()) {
 			return JobOutcome.skipped();
 		}
 		TenantSettings tenantSettings = settings.findByTenantId(transaction.getTenantId()).orElse(null);

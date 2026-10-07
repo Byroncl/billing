@@ -21,8 +21,10 @@ public record ByTenantResponse(
 			@Schema(description = "Public identifier of the tenant.", example = "7c9e6679-7425-40de-944b-e07fc1f90ae7") UUID tenantPublicId,
 			@Schema(description = "Tenant name.", example = "Acme") String tenantName,
 			@Schema(description = "Tenant slug.", example = "acme") String tenantSlug,
-			StatusTotalResponse pending, StatusTotalResponse approved, StatusTotalResponse declined,
-			StatusTotalResponse failed,
+			@Schema(description = "Transactions still in flight: PENDING, QUEUED and AWAITING_PAYMENT together.") StatusTotalResponse pending,
+			StatusTotalResponse approved, StatusTotalResponse declined, StatusTotalResponse failed,
+			@Schema(description = "Payments reported as canceled (CANCELED). Not part of the approval rate.") StatusTotalResponse canceled,
+			@Schema(description = "Payments that expired without being paid (EXPIRED). Not part of the approval rate.") StatusTotalResponse expired,
 			@Schema(description = "Transactions of the tenant in the period, in any status.", example = "9") long totalCount,
 			@Schema(description = "Sum in USD of the approved transactions (the ranking key).", example = "120.00") BigDecimal approvedAmount,
 			@Schema(description = "approved / (approved + declined + failed) by count; null when no settled "
@@ -32,7 +34,8 @@ public record ByTenantResponse(
 			Summary s = t.summary();
 			return new TenantRanking(t.tenantPublicId(), t.tenantName(), t.tenantSlug(),
 					StatusTotalResponse.from(s.pending()), StatusTotalResponse.from(s.approved()),
-					StatusTotalResponse.from(s.declined()), StatusTotalResponse.from(s.failed()), s.totalCount(),
+					StatusTotalResponse.from(s.declined()), StatusTotalResponse.from(s.failed()),
+					StatusTotalResponse.from(s.canceled()), StatusTotalResponse.from(s.expired()), s.totalCount(),
 					s.approvedAmount(), s.approvalRate());
 		}
 	}

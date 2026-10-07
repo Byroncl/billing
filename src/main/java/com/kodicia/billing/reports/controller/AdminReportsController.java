@@ -47,8 +47,8 @@ public class AdminReportsController {
 	}
 
 	@GetMapping("/summary")
-	@Operation(summary = "Summary of the period", description = "Count and USD amount per status (PENDING, APPROVED, "
-			+ "DECLINED, FAILED), the total count, the approved amount, the approval rate and the average approved "
+	@Operation(summary = "Summary of the period", description = "Count and USD amount per status (`pending` = every in-flight status: PENDING, QUEUED, AWAITING_PAYMENT; "
+			+ "`approved`, `declined`, `failed`, `canceled`, `expired`), the total count, the approved amount, the approval rate and the average approved "
 			+ "ticket." + TENANT + RANGE)
 	public SummaryResponse summary(
 			@Parameter(description = FROM, example = "2026-02-01T05:00:00Z") @RequestParam(required = false) Instant from,
@@ -102,7 +102,7 @@ public class AdminReportsController {
 	@GetMapping("/overview")
 	@Operation(summary = "Platform overview", description = "Tenants by flag (total, active, inactive, blocked), the "
 			+ "current Guayaquil month's totals over all tenants (count, approved count and amount, approval rate), "
-			+ "today's count and approved amount, and the number of transactions still PENDING for more than "
+			+ "today's count and approved amount, and the number of transactions still in flight (PENDING, QUEUED, AWAITING_PAYMENT) for more than "
 			+ "`kodicia.outbox.reconcile-after-minutes`, a health signal for stuck charges. Takes no parameters.")
 	public PlatformOverviewResponse overview() {
 		return PlatformOverviewResponse.from(reports.overview());
@@ -112,7 +112,7 @@ public class AdminReportsController {
 	@Operation(summary = "Tenants close to or over their monthly limits", description = "Tenants that have a monthly "
 			+ "limit configured and whose usage of the monthly transaction count or amount in the current Guayaquil "
 			+ "month is at least `threshold` percent. Each entry carries the same `monthlyCount` and `monthlyAmount` "
-			+ "blocks as the merchant limits-usage report. PENDING and APPROVED transactions count, as when a charge "
+			+ "blocks as the merchant limits-usage report. In-flight (PENDING, QUEUED, AWAITING_PAYMENT) and APPROVED transactions count, as when a charge "
 			+ "is checked against the limits. Ordered by the highest percentage first, then by name.")
 	public LimitsAlertsResponse limitsAlerts(
 			@Parameter(description = "Minimum percentage used, integer 1 to 200 (default 80); otherwise 400.",

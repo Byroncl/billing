@@ -6,6 +6,7 @@ import com.kodicia.billing.transactions.adapter.ChargeQuery;
 import com.kodicia.billing.transactions.adapter.ChargeResult;
 import com.kodicia.billing.transactions.adapter.PaymentGatewayAdapter;
 import com.kodicia.billing.transactions.adapter.PaymentGatewayRegistry;
+import com.kodicia.billing.transactions.domain.Source;
 import com.kodicia.billing.transactions.domain.Transaction;
 import com.kodicia.billing.transactions.domain.TransactionNotFoundException;
 import java.util.Optional;
@@ -19,7 +20,7 @@ import org.springframework.stereotype.Component;
  * reasons are fixed texts (adapter messages may carry secrets and are dropped).
  *
  * <p>Runs outside any database transaction; the gateway is called with none open and the result is applied by the
- * guarded {@link PaymentService#applyResult} (only from PENDING, webhook queued in the same short transaction).
+ * guarded {@link PaymentService#applyResult} (only where the transition table allows it, event and webhook written in the same short transaction).
  */
 @Component
 public class LinkPaymentVerifier {
@@ -50,7 +51,11 @@ public class LinkPaymentVerifier {
 		this.payments = payments;
 	}
 
-	public Result check(Transaction transaction, TenantGateway gateway) {
+	/**
+	 * Checks the transaction with the provider and applies a conclusive answer with the given {@code source}: WORKER for the
+	 * VERIFY job, PROVIDER_QUERY for the on-demand check of the result endpoint.
+	 */
+	public Result check(Transaction transaction, TenantGateway gateway, Source source) {
 		Optional<PaymentGatewayAdapter> adapter = registry.find(gateway.getGateway().getCode());
 		if (adapter.isEmpty() || transaction.getGatewayClientRef() == null) {
 			return Result.NO_CREDENTIALS;
@@ -73,7 +78,7 @@ public class LinkPaymentVerifier {
 			return Result.WAITING;
 		}
 		try {
-			payments.applyResult(transaction.getId(), known.get());
+			payments.applyResult(transaction.getId(), known.get(), source);
 			return Result.SETTLED;
 		}
 		catch (ObjectOptimisticLockingFailureException e) {

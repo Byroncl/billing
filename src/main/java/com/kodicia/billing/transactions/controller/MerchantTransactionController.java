@@ -1,6 +1,7 @@
 package com.kodicia.billing.transactions.controller;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
 import com.kodicia.billing.apikeys.domain.ApiKeyScope;
@@ -8,9 +9,12 @@ import com.kodicia.billing.auth.MerchantContext;
 import com.kodicia.billing.shared.PageResponse;
 import com.kodicia.billing.transactions.domain.TransactionStatus;
 import com.kodicia.billing.transactions.dto.TransactionFilter;
+import com.kodicia.billing.transactions.dto.TransactionEventResponse;
+import com.kodicia.billing.transactions.dto.TransactionEventsResponse;
 import com.kodicia.billing.transactions.dto.TransactionPageRequests;
 import com.kodicia.billing.transactions.dto.TransactionResponse;
 import com.kodicia.billing.transactions.usecase.GetTransaction;
+import com.kodicia.billing.transactions.usecase.GetTransactionEvents;
 import com.kodicia.billing.transactions.usecase.ListTransactions;
 import java.time.Instant;
 import java.util.UUID;
@@ -28,8 +32,11 @@ public class MerchantTransactionController {
 
 	private final GetTransaction getTransaction;
 	private final ListTransactions listTransactions;
+	private final GetTransactionEvents getTransactionEvents;
 
-	public MerchantTransactionController(GetTransaction getTransaction, ListTransactions listTransactions) {
+	public MerchantTransactionController(GetTransaction getTransaction, ListTransactions listTransactions,
+			GetTransactionEvents getTransactionEvents) {
+		this.getTransactionEvents = getTransactionEvents;
 		this.getTransaction = getTransaction;
 		this.listTransactions = listTransactions;
 	}
@@ -41,9 +48,28 @@ public class MerchantTransactionController {
 		return TransactionResponse.from(getTransaction.execute(tenantId, publicId));
 	}
 
+	@GetMapping("/{publicId}/events")
+	@Operation(summary = "Get the status timeline of a transaction", description = "Requires the `transactions:read` scope. "
+			+ "Every status change of the transaction, oldest first (ordered by `occurredAt`, then by the order they were "
+			+ "recorded), each with `fromStatus` (null for the creation), `toStatus`, `eventType`, `reasonCode` (why, when there "
+			+ "is a fixed reason), `source` (what recorded it), `providerStatus` (the provider's own short code, when given) and "
+			+ "`occurredAt`. Only fixed codes: never links, secrets or provider free text. A transaction has at most four events, "
+			+ "so the answer is not paginated. Another tenant's transaction is a 404.")
+	public TransactionEventsResponse events(
+			@Parameter(description = "Public id of the transaction.") @PathVariable UUID publicId) {
+		Long tenantId = MerchantContext.requireScope(ApiKeyScope.TRANSACTIONS_READ).tenantId();
+		var timeline = getTransactionEvents.execute(tenantId, publicId);
+		return new TransactionEventsResponse(timeline.transactionPublicId(),
+				timeline.events().stream().map(TransactionEventResponse::from).toList());
+	}
+
 	@GetMapping
-	@Operation(summary = "List transactions")
-	public PageResponse<TransactionResponse> list(@RequestParam(required = false) TransactionStatus status,
+	@Operation(summary = "List transactions", description = "Paginated list of the tenant's transactions. The `status` filter "
+			+ "accepts every status: in flight `PENDING`, `QUEUED`, `AWAITING_PAYMENT`; final `APPROVED`, `DECLINED`, `CANCELED`, "
+			+ "`EXPIRED`, `FAILED`.")
+	public PageResponse<TransactionResponse> list(
+			@Parameter(description = "Filter by status; any of PENDING, QUEUED, AWAITING_PAYMENT, APPROVED, DECLINED, CANCELED, EXPIRED, FAILED.")
+			@RequestParam(required = false) TransactionStatus status,
 			@RequestParam(required = false) String externalId, @RequestParam(required = false) String gatewayCode,
 			@RequestParam(required = false) Instant createdFrom, @RequestParam(required = false) Instant createdTo,
 			@RequestParam(defaultValue = "0") int page,

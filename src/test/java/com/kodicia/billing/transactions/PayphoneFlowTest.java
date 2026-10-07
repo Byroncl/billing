@@ -113,7 +113,7 @@ public class PayphoneFlowTest extends PayphoneTestSupport {
 		assertThat(job.getDeadlineAt()).isNotNull();
 		assertThat(job.getDeadlineAt()).isAfter(Instant.now().plus(Duration.ofMinutes(60)));
 		assertThat(jobCount("WEBHOOK", t.getId())).isZero();
-		assertThat(statusOf(t)).isEqualTo("PENDING");
+		assertThat(statusOf(t)).isEqualTo("AWAITING_PAYMENT");
 	}
 
 	@Test
@@ -203,12 +203,12 @@ public class PayphoneFlowTest extends PayphoneTestSupport {
 	}
 
 	@Test
-	void verifyDeclinesWhenPayphoneCanceled() throws Exception {
+	void verifyCancelsWhenPayphoneCanceled() throws Exception {
 		Merchant m = payphoneMerchant();
 		Transaction t = paid(m);
 		PAYPHONE.sale = r -> Reply.ok("{\"statusCode\":2,\"transactionStatus\":\"Canceled\",\"transactionId\":9}");
 		runVerify(t);
-		assertThat(statusOf(t)).isEqualTo("DECLINED");
+		assertThat(statusOf(t)).isEqualTo("CANCELED");
 		assertThat(jobCount("WEBHOOK", t.getId())).isEqualTo(1);
 		assertThat(jobStatus("VERIFY", t.getId())).isEqualTo("DONE");
 	}
@@ -219,11 +219,11 @@ public class PayphoneFlowTest extends PayphoneTestSupport {
 		Transaction t = paid(m);
 		PAYPHONE.sale = r -> Reply.ok("{\"statusCode\":1}");
 		runVerify(t);
-		assertThat(statusOf(t)).isEqualTo("PENDING");
+		assertThat(statusOf(t)).isEqualTo("AWAITING_PAYMENT");
 		assertThat(jobStatus("VERIFY", t.getId())).isEqualTo("PENDING");
 		PAYPHONE.sale = r -> Reply.status(404);
 		runVerify(t);
-		assertThat(statusOf(t)).isEqualTo("PENDING");
+		assertThat(statusOf(t)).isEqualTo("AWAITING_PAYMENT");
 		assertThat(jobStatus("VERIFY", t.getId())).isEqualTo("PENDING");
 		assertThat(jobCount("WEBHOOK", t.getId())).isZero();
 	}
@@ -280,7 +280,7 @@ public class PayphoneFlowTest extends PayphoneTestSupport {
 					Integer.class, t.getId())).isEqualTo(i + 1);
 			entityManager.clear();
 		}
-		assertThat(statusOf(t)).isEqualTo("PENDING");
+		assertThat(statusOf(t)).isEqualTo("AWAITING_PAYMENT");
 	}
 
 	@Test
@@ -294,14 +294,14 @@ public class PayphoneFlowTest extends PayphoneTestSupport {
 		jdbc.update("update transactions set payment_expires_at = ? where id = ?",
 				Timestamp.from(Instant.now().minusSeconds(60)), t.getId());
 		runVerify(t);
-		assertThat(statusOf(t)).isEqualTo("PENDING");
+		assertThat(statusOf(t)).isEqualTo("AWAITING_PAYMENT");
 		assertThat(jobStatus("VERIFY", t.getId())).isEqualTo("PENDING");
 
-		// Past the grace period: FAILED, webhook queued once, job done, nothing leaked.
+		// Past the grace period: EXPIRED, webhook queued once, job done, nothing leaked.
 		jdbc.update("update transactions set payment_expires_at = ? where id = ?",
 				Timestamp.from(Instant.now().minusSeconds(121)), t.getId());
 		runVerify(t);
-		assertThat(statusOf(t)).isEqualTo("FAILED");
+		assertThat(statusOf(t)).isEqualTo("EXPIRED");
 		assertThat(jobStatus("VERIFY", t.getId())).isEqualTo("DONE");
 		assertThat(jobCount("WEBHOOK", t.getId())).isEqualTo(1);
 		assertThat(jdbc.queryForObject("select gateway_reference from transactions where id = ?", String.class,
@@ -327,7 +327,7 @@ public class PayphoneFlowTest extends PayphoneTestSupport {
 		jdbc.update("update transactions set created_at = ? where id = ?",
 				Timestamp.from(Instant.now().minus(Duration.ofHours(1)).minusSeconds(130)), t.getId());
 		runVerify(t);
-		assertThat(statusOf(t)).isEqualTo("FAILED");
+		assertThat(statusOf(t)).isEqualTo("EXPIRED");
 		assertThat(jobCount("WEBHOOK", t.getId())).isEqualTo(1);
 	}
 
@@ -340,7 +340,7 @@ public class PayphoneFlowTest extends PayphoneTestSupport {
 		jdbc.update("update outbox_jobs set deadline_at = ? where type = 'VERIFY' and aggregate_id = ?",
 				Timestamp.from(Instant.now().minusSeconds(1)), t.getId());
 		runVerify(t);
-		assertThat(statusOf(t)).isEqualTo("FAILED");
+		assertThat(statusOf(t)).isEqualTo("EXPIRED");
 		assertThat(jobStatus("VERIFY", t.getId())).isIn("DEAD", "DONE");
 		assertThat(jobCount("WEBHOOK", t.getId())).isEqualTo(1);
 	}
@@ -355,7 +355,7 @@ public class PayphoneFlowTest extends PayphoneTestSupport {
 
 		runVerify(t);
 
-		assertThat(statusOf(t)).isEqualTo("PENDING");
+		assertThat(statusOf(t)).isEqualTo("AWAITING_PAYMENT");
 		assertThat(jobStatus("VERIFY", t.getId())).isEqualTo("PENDING");
 		String lastError = jdbc.queryForObject(
 				"select last_error from outbox_jobs where type = 'VERIFY' and aggregate_id = ?", String.class,
@@ -372,12 +372,12 @@ public class PayphoneFlowTest extends PayphoneTestSupport {
 		for (int status : new int[] { 500, 502, 503, 429, 403 }) {
 			PAYPHONE.sale = r -> Reply.status(status);
 			runVerify(t);
-			assertThat(statusOf(t)).as("HTTP " + status).isEqualTo("PENDING");
+			assertThat(statusOf(t)).as("HTTP " + status).isEqualTo("AWAITING_PAYMENT");
 			assertThat(jobStatus("VERIFY", t.getId())).isEqualTo("PENDING");
 		}
 		PAYPHONE.sale = r -> Reply.ok("<html>not json</html>");
 		runVerify(t);
-		assertThat(statusOf(t)).isEqualTo("PENDING");
+		assertThat(statusOf(t)).isEqualTo("AWAITING_PAYMENT");
 	}
 
 	@Test
@@ -388,7 +388,7 @@ public class PayphoneFlowTest extends PayphoneTestSupport {
 				m.tenantGateway().getId());
 		runVerify(t);
 		assertThat(PAYPHONE.saleRequests()).isEmpty();
-		assertThat(statusOf(t)).isEqualTo("PENDING");
+		assertThat(statusOf(t)).isEqualTo("AWAITING_PAYMENT");
 		assertThat(jobStatus("VERIFY", t.getId())).isEqualTo("PENDING");
 	}
 
@@ -401,7 +401,7 @@ public class PayphoneFlowTest extends PayphoneTestSupport {
 		pay(s.token()).andExpect(status().isOk());
 
 		ResultActions r = result(s.token()).andExpect(status().isOk())
-				.andExpect(jsonPath("$.paymentStatus").value("PENDING"))
+				.andExpect(jsonPath("$.paymentStatus").value("AWAITING_PAYMENT"))
 				.andExpect(jsonPath("$.action.type").value("OPEN_URL"))
 				.andExpect(jsonPath("$.action.url").value("https://payp.page.link/aYu55"));
 		assertThat(body(r).get("action").get("expiresAt").asString()).isNotBlank();
@@ -449,10 +449,10 @@ public class PayphoneFlowTest extends PayphoneTestSupport {
 		Seeded s = seedOpenSession(m, "10.05");
 		pay(s.token()).andExpect(status().isOk());
 		PAYPHONE.sale = r -> Reply.status(401);
-		result(s.token()).andExpect(status().isOk()).andExpect(jsonPath("$.paymentStatus").value("PENDING"))
+		result(s.token()).andExpect(status().isOk()).andExpect(jsonPath("$.paymentStatus").value("AWAITING_PAYMENT"))
 				.andExpect(jsonPath("$.action.type").value("OPEN_URL"));
 		entityManager.flush();
-		assertThat(statusOf(onlyTransactionOf(m))).isEqualTo("PENDING");
+		assertThat(statusOf(onlyTransactionOf(m))).isEqualTo("AWAITING_PAYMENT");
 		assertThat(capturedLogs()).doesNotContain(TOKEN);
 	}
 
@@ -467,7 +467,7 @@ public class PayphoneFlowTest extends PayphoneTestSupport {
 		PAYPHONE.requests.clear();
 
 		ResultActions r = result(s.token()).andExpect(status().isOk())
-				.andExpect(jsonPath("$.paymentStatus").value("PENDING"));
+				.andExpect(jsonPath("$.paymentStatus").value("AWAITING_PAYMENT"));
 		assertThat(body(r).has("action")).isFalse();
 		assertThat(PAYPHONE.saleRequests()).isEmpty();
 

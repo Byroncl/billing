@@ -9,6 +9,9 @@ import com.kodicia.billing.transactions.adapter.PaymentGatewayAdapter;
 import com.kodicia.billing.transactions.adapter.PaymentGatewayRegistry;
 import com.kodicia.billing.transactions.domain.CheckoutSession;
 import com.kodicia.billing.transactions.domain.CheckoutSessionGoneException;
+import com.kodicia.billing.transactions.domain.EventType;
+import com.kodicia.billing.transactions.domain.ReasonCode;
+import com.kodicia.billing.transactions.domain.Source;
 import com.kodicia.billing.transactions.domain.Transaction;
 import com.kodicia.billing.transactions.domain.TransactionNotFoundException;
 import com.kodicia.billing.transactions.domain.TransactionStatus;
@@ -16,7 +19,6 @@ import com.kodicia.billing.transactions.dto.TransactionFilter;
 import com.kodicia.billing.transactions.repository.CheckoutSessionRepository;
 import com.kodicia.billing.transactions.repository.TransactionRepository;
 import com.kodicia.billing.transactions.repository.TransactionSpecifications;
-import com.kodicia.billing.transactions.webhook.WebhookEnqueuer;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.HashMap;
@@ -39,16 +41,16 @@ public class PaymentService {
 	private final LimitsEnforcer limits;
 	private final Clock clock;
 	private final OutboxService outbox;
-	private final WebhookEnqueuer webhooks;
+	private final TransactionRecorder recorder;
 	private final TenantLimitLock tenantLock;
 	private final PaymentGatewayRegistry registry;
 
 	public PaymentService(CheckoutSessionRepository sessions, TransactionRepository transactions,
 			GatewayResolver gateways, LimitsEnforcer limits, Clock clock, OutboxService outbox,
-			WebhookEnqueuer webhooks, TenantLimitLock tenantLock, PaymentGatewayRegistry registry) {
+			TransactionRecorder recorder, TenantLimitLock tenantLock, PaymentGatewayRegistry registry) {
 		this.tenantLock = tenantLock;
 		this.registry = registry;
-		this.webhooks = webhooks;
+		this.recorder = recorder;
 		this.sessions = sessions;
 		this.transactions = transactions;
 		this.gateways = gateways;
@@ -94,6 +96,7 @@ public class PaymentService {
 		session.complete(clock.instant());
 		sessions.saveAndFlush(session);
 		transactions.flush();
+		recorder.recordCreated(transaction, Source.WIDGET);
 		// Same database transaction: the job exists if and only if the PENDING transaction does.
 		if (linkAdapter == null) {
 			outbox.enqueue(ChargeJobHandler.TYPE, transaction.getId(), null);
@@ -129,55 +132,96 @@ public class PaymentService {
 		throw new IllegalStateException("Could not generate a unique gateway client reference");
 	}
 
-	/** Stores the payment link of a still-PENDING link transaction (own short transaction). */
+	/**
+	 * The payment link exists: stores it and moves the transaction to AWAITING_PAYMENT (event LINK_CREATED, source WIDGET:
+	 * the widget's own pay request creates the link). Own short transaction. Refused (nothing stored, false) when the
+	 * transaction can no longer move there: already settled or already linked.
+	 */
 	@Transactional
-	public void recordLink(Long transactionId, String url, Instant expiresAt) {
+	public boolean recordLink(Long transactionId, String url, Instant expiresAt) {
 		Transaction transaction = transactions.findById(transactionId).orElseThrow(TransactionNotFoundException::new);
+		if (!transaction.getStatus().canTransitionTo(TransactionStatus.AWAITING_PAYMENT)) {
+			return false;
+		}
 		transaction.recordLink(url, expiresAt);
-		transactions.saveAndFlush(transaction);
+		return recorder.transition(transaction, EventType.LINK_CREATED, null, Source.WIDGET, null, null);
 	}
 
 	/**
-	 * The payment link could not be created: fails a still-PENDING transaction (webhook queued in the same DB
-	 * transaction, through the guarded apply path) and withdraws its VERIFY job when no worker took it yet (a job that
-	 * is already running finds the transaction settled and just finishes).
+	 * The payment link could not be created: fails an in-flight transaction (event LINK_FAILED, reason
+	 * LINK_CREATION_FAILED, source WIDGET; webhook queued in the same DB transaction) and withdraws its VERIFY job when
+	 * no worker took it yet (a job that is already running finds the transaction settled and just finishes).
 	 */
 	@Transactional
 	public boolean failInitiation(Long transactionId) {
-		boolean applied = applyResult(transactionId, ChargeResult.failed(null));
+		Transaction transaction = transactions.findById(transactionId).orElseThrow(TransactionNotFoundException::new);
+		boolean applied = recorder.transition(transaction, EventType.LINK_FAILED, ReasonCode.LINK_CREATION_FAILED,
+				Source.WIDGET, null, null);
 		outbox.cancelPending(PaymentVerifyJobHandler.TYPE, transactionId);
 		return applied;
 	}
 
 	/**
-	 * Maps an adapter result onto the transaction in its own short DB transaction (never around the external call).
-	 * Applied only from PENDING, so a result can never be applied twice.
+	 * Maps an adapter result onto the transaction in its own short DB transaction (never around the external call), with
+	 * the source WORKER (the outbox jobs). The transition table decides: a result is applied only from a status that may
+	 * move to it, so it can never be applied twice.
 	 *
-	 * @return true when the result was applied, false when the transaction was already settled
+	 * @return true when the result was applied, false when it was refused (the transaction was already settled)
 	 * @throws org.springframework.orm.ObjectOptimisticLockingFailureException on a concurrent modification
 	 */
 	@Transactional
 	public boolean applyResult(Long transactionId, ChargeResult result) {
-		Transaction transaction = transactions.findById(transactionId).orElseThrow(TransactionNotFoundException::new);
-		if (transaction.getStatus() != TransactionStatus.PENDING) {
-			return false;
-		}
-		TransactionStatus status = switch (result.outcome()) {
-			case APPROVED -> TransactionStatus.APPROVED;
-			case DECLINED -> TransactionStatus.DECLINED;
-			case FAILED -> TransactionStatus.FAILED;
-		};
-		transaction.applyResult(status, result.gatewayReference());
-		transactions.saveAndFlush(transaction);
-		// Same database transaction: the webhook job exists if and only if the final status commits.
-		webhooks.enqueueFor(transaction);
-		return true;
+		return applyResult(transactionId, result, Source.WORKER);
 	}
 
-	/** Sets a still-PENDING transaction to FAILED with no gateway reference (attempts exhausted). */
+	/** As {@link #applyResult(Long, ChargeResult)} with the given source (PROVIDER_QUERY for an on-demand check). */
+	@Transactional
+	public boolean applyResult(Long transactionId, ChargeResult result, Source source) {
+		Transaction transaction = transactions.findById(transactionId).orElseThrow(TransactionNotFoundException::new);
+		EventType type;
+		ReasonCode reason;
+		switch (result.outcome()) {
+			case APPROVED -> {
+				type = EventType.APPROVED;
+				reason = ReasonCode.PROVIDER_APPROVED;
+			}
+			case DECLINED -> {
+				type = EventType.DECLINED;
+				reason = ReasonCode.PROVIDER_DECLINED;
+			}
+			case CANCELED -> {
+				type = EventType.CANCELED;
+				reason = ReasonCode.PROVIDER_CANCELED;
+			}
+			case FAILED -> {
+				type = EventType.FAILED;
+				reason = ReasonCode.PROVIDER_FAILED;
+			}
+			default -> throw new IllegalStateException("Unknown outcome " + result.outcome());
+		}
+		return recorder.transition(transaction, type, reason, source, result.providerStatus(),
+				result.gatewayReference());
+	}
+
+	/**
+	 * Our own deadline passed without a payment: an in-flight transaction becomes EXPIRED (reason LINK_TTL_ELAPSED). The
+	 * VERIFY job's own deadline check uses source WORKER; the outbox deadline safety net uses SYSTEM.
+	 */
+	@Transactional
+	public boolean expireIfInFlight(Long transactionId, Source source) {
+		Transaction transaction = transactions.findById(transactionId).orElseThrow(TransactionNotFoundException::new);
+		return recorder.transition(transaction, EventType.EXPIRED, ReasonCode.LINK_TTL_ELAPSED, source, null, null);
+	}
+
+	/**
+	 * The charge attempts ran out: an in-flight transaction becomes FAILED with no gateway reference (reason
+	 * ATTEMPTS_EXHAUSTED, source SYSTEM: the outbox exhaustion hook, not a run of the job).
+	 */
 	@Transactional
 	public boolean failIfPending(Long transactionId) {
-		return applyResult(transactionId, ChargeResult.failed(null));
+		Transaction transaction = transactions.findById(transactionId).orElseThrow(TransactionNotFoundException::new);
+		return recorder.transition(transaction, EventType.FAILED, ReasonCode.ATTEMPTS_EXHAUSTED, Source.SYSTEM, null,
+				null);
 	}
 
 	@Transactional(readOnly = true)

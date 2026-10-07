@@ -32,6 +32,9 @@ public class PayphoneGatewayAdapter implements PaymentGatewayAdapter {
 
 	private static final int MAX_REFERENCE_CHARS = 100;
 	private static final String DEFAULT_REFERENCE = "Pago";
+	/** The fixed provider statuses kept in the history: Payphone statusCode 3 (approved) and 2 (canceled). */
+	private static final String STATUS_APPROVED = "3";
+	private static final String STATUS_CANCELED = "2";
 
 	private final PayphoneApi api;
 	private final PayphoneProperties properties;
@@ -92,8 +95,9 @@ public class PayphoneGatewayAdapter implements PaymentGatewayAdapter {
 
 	/**
 	 * Looks the sale up by the client ref carried in {@link ChargeQuery#idempotencyKey()}. Approved (statusCode 3) maps
-	 * to APPROVED with Payphone's transaction id, canceled (2) to DECLINED; pending (1), unknown or not found is empty
-	 * ("keep waiting"). Errors throw {@link PayphoneException} and never mean a result.
+	 * to APPROVED with Payphone's transaction id, canceled (2) to CANCELED (never DECLINED: Payphone does not tell a customer
+	 * cancellation from a bank rejection); pending (1), unknown or not found is empty ("keep waiting"). The provider status
+	 * kept in the history is the fixed code "3" or "2", never Payphone text. Errors throw {@link PayphoneException} and never mean a result.
 	 */
 	@Override
 	public Optional<ChargeResult> queryStatus(ChargeQuery query) {
@@ -109,10 +113,12 @@ public class PayphoneGatewayAdapter implements PaymentGatewayAdapter {
 		boolean canceled = code != null ? code == 2
 				: text.equals("canceled") || text.equals("cancelled") || text.equals("declined") || text.equals("rejected");
 		if (approved) {
-			return Optional.of(ChargeResult.approved(sale.transactionId()));
+			return Optional.of(ChargeResult.approved(sale.transactionId(), STATUS_APPROVED));
 		}
 		if (canceled) {
-			return Optional.of(ChargeResult.declined(sale.transactionId()));
+			// Payphone's "Canceled" does not separate a customer cancellation from a bank rejection, so it is reported as
+			// CANCELED and DECLINED is never produced until a live test shows a field that tells them apart.
+			return Optional.of(ChargeResult.canceled(sale.transactionId(), STATUS_CANCELED));
 		}
 		return Optional.empty();
 	}

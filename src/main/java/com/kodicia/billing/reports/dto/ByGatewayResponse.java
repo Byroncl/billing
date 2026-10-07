@@ -16,8 +16,10 @@ public record ByGatewayResponse(
 	@Schema(name = "GatewaySummary", description = "Transaction figures of one gateway.")
 	public record GatewayEntry(
 			@Schema(description = "Gateway catalog code.", example = "PAYPHONE") String gatewayCode,
-			StatusTotalResponse pending, StatusTotalResponse approved, StatusTotalResponse declined,
-			StatusTotalResponse failed,
+			@Schema(description = "Transactions still in flight: PENDING, QUEUED and AWAITING_PAYMENT together.") StatusTotalResponse pending,
+			StatusTotalResponse approved, StatusTotalResponse declined, StatusTotalResponse failed,
+			@Schema(description = "Payments reported as canceled (CANCELED). Not part of the approval rate.") StatusTotalResponse canceled,
+			@Schema(description = "Payments that expired without being paid (EXPIRED). Not part of the approval rate.") StatusTotalResponse expired,
 			@Schema(description = "Transactions of this gateway in the period.", example = "9") long totalCount,
 			@Schema(description = "Sum in USD of the approved transactions.", example = "120.00") BigDecimal approvedAmount,
 			@Schema(description = "approved / (approved + declined + failed) by count; null when no settled "
@@ -29,7 +31,8 @@ public record ByGatewayResponse(
 			Summary s = g.summary();
 			return new GatewayEntry(g.gatewayCode(), StatusTotalResponse.from(s.pending()),
 					StatusTotalResponse.from(s.approved()), StatusTotalResponse.from(s.declined()),
-					StatusTotalResponse.from(s.failed()), s.totalCount(), s.approvedAmount(), s.approvalRate(),
+					StatusTotalResponse.from(s.failed()), StatusTotalResponse.from(s.canceled()),
+					StatusTotalResponse.from(s.expired()), s.totalCount(), s.approvedAmount(), s.approvalRate(),
 					s.averageApprovedTicket());
 		}
 	}

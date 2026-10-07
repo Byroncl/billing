@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Queues the WEBHOOK job for a transaction that just reached a final status. Joins the caller's database
+ * Queues the WEBHOOK job for a transaction that just reached a final status (approved, declined, canceled, expired or failed). Joins the caller's database
  * transaction, so the job exists if and only if the status change commits. The payload only fixes the event
  * identity (id, type, creation time); the body is rebuilt from the transaction at send time.
  */
@@ -27,7 +27,7 @@ public class WebhookEnqueuer {
 		this.clock = clock;
 	}
 
-	/** No-op for a PENDING transaction. The unique (type, aggregate) key keeps it to one webhook per transaction. */
+	/** No-op for an in-flight transaction. The unique (type, aggregate) key keeps it to one webhook per transaction. */
 	@Transactional
 	public void enqueueFor(Transaction transaction) {
 		String type = WebhookEvent.typeFor(transaction.getStatus()).orElse(null);

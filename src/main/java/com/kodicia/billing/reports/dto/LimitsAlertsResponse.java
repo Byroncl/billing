@@ -10,7 +10,7 @@ import java.util.List;
 import java.util.UUID;
 
 @Schema(description = "Tenants whose usage of a monthly limit in the current Guayaquil month reached the threshold. "
-		+ "Only PENDING and APPROVED transactions count, exactly as when a charge is checked against the limits.")
+		+ "Only in-flight (PENDING, QUEUED, AWAITING_PAYMENT) and APPROVED transactions count, exactly as when a charge is checked against the limits.")
 public record LimitsAlertsResponse(
 		@Schema(description = "Start of the current month (inclusive).") Instant periodStart,
 		@Schema(description = "End of the current month (exclusive).") Instant periodEnd,

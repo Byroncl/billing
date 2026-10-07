@@ -15,10 +15,11 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
 /**
- * Recovers charges that would otherwise stay PENDING forever: (a) puts stale PROCESSING jobs back in the queue and
- * (b) queues a CHARGE job for transactions PENDING longer than {@code reconcile-after-minutes} that have no job
+ * Recovers charges that would otherwise stay in flight forever: (a) puts stale PROCESSING jobs back in the queue and
+ * (b) queues a CHARGE job for in-flight transactions (every in-flight status) older than {@code reconcile-after-minutes} that have no job
  * row at all (legacy rows or a lost job). Jobs in any state, including DONE and SKIPPED, are never recreated: the
- * unique (type, aggregate) key guarantees at most one job per transaction.
+ * unique (type, aggregate) key guarantees at most one job per transaction. It never changes a status (so it writes no
+ * history event): only the jobs it queues do.
  */
 @Component
 public class PendingTransactionReconciler {
@@ -46,7 +47,7 @@ public class PendingTransactionReconciler {
 	public Result reconcile() {
 		int requeued = outbox.requeueStale();
 		Instant cutoff = clock.instant().minus(Duration.ofMinutes(properties.reconcileAfterMinutes()));
-		List<Long> orphans = transactions.findPendingWithoutJob(TransactionStatus.PENDING, cutoff,
+		List<Long> orphans = transactions.findPendingWithoutJob(TransactionStatus.IN_FLIGHT, cutoff,
 				ChargeJobHandler.TYPE, PageRequest.of(0, BATCH));
 		int created = 0;
 		for (Long transactionId : orphans) {

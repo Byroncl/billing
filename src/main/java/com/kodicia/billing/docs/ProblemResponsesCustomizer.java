@@ -52,8 +52,8 @@ class ProblemResponsesCustomizer implements OpenApiCustomizer {
 		boolean byId = path.contains("{");
 		switch (group) {
 			case "merchant" -> {
-				if (hasInput) {
-					codes.put("400", "Invalid request.");
+				if (hasInput || byId) {
+					codes.put("400", byId && !hasInput ? "Malformed id in the path." : "Invalid request.");
 				}
 				codes.put("401", "Missing, invalid or revoked API key.");
 				codes.put("403", "The key lacks the required scope or the request IP is not allowed.");
@@ -97,8 +97,8 @@ class ProblemResponsesCustomizer implements OpenApiCustomizer {
 			default -> {
 				codes.put("401", "Missing, invalid or expired access token, or its user is no longer active.");
 				codes.put("403", "The token is not a platform token.");
-				if (hasInput) {
-					codes.put("400", "Invalid request.");
+				if (hasInput || byId) {
+					codes.put("400", byId && !hasInput ? "Malformed id in the path." : "Invalid request.");
 				}
 				if (byId || path.contains("{tenantPublicId}") || hasQueryParameter(op, "tenantPublicId")) {
 					codes.put("404", "Resource not found.");

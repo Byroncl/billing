@@ -13,11 +13,15 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
-/** A payment of exactly one checkout session; starts PENDING and is settled by the gateway adapter result. */
+/**
+ * A payment of exactly one checkout session; starts PENDING and moves through the status model of
+ * {@link TransactionStatus} only through {@link #transitionTo}.
+ */
 @Entity
 @Table(name = "transactions")
 public class Transaction {
@@ -111,12 +115,26 @@ public class Transaction {
 		return t;
 	}
 
-	/** Settles the transaction; the reference is truncated to the column length. */
-	public void applyResult(TransactionStatus newStatus, String reference) {
-		this.status = newStatus;
-		this.gatewayReference = reference == null || reference.length() <= MAX_REFERENCE_LENGTH ? reference
-				: reference.substring(0, MAX_REFERENCE_LENGTH);
-		this.updatedAt = Instant.now();
+	/**
+	 * The ONE place a status changes. Moves to the status {@code type} leads to when the transition table allows it from
+	 * the current one and returns the event that describes the change; when it does not (a final status never changes, and
+	 * re-applying the same status is not a transition) NOTHING changes and the result is empty. The caller must persist the
+	 * returned event in the same database transaction: the transaction recorder is the only caller. The reference is
+	 * truncated to the column length and kept only when given.
+	 */
+	public Optional<TransactionEvent> transitionTo(EventType type, ReasonCode reason, Source source,
+			String providerStatus, String reference, Instant now) {
+		TransactionStatus from = this.status;
+		if (!from.canTransitionTo(type.toStatus())) {
+			return Optional.empty();
+		}
+		this.status = type.toStatus();
+		if (reference != null) {
+			this.gatewayReference = reference.length() <= MAX_REFERENCE_LENGTH ? reference
+					: reference.substring(0, MAX_REFERENCE_LENGTH);
+		}
+		this.updatedAt = now;
+		return Optional.of(TransactionEvent.record(id, from, type, reason, source, providerStatus, now));
 	}
 
 	/** Assigns the short gateway reference; only before the first save and only once. */

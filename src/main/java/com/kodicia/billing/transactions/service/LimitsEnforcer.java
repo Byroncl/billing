@@ -9,19 +9,17 @@ import com.kodicia.billing.transactions.domain.TransactionStatus;
 import com.kodicia.billing.transactions.repository.TransactionRepository;
 import java.math.BigDecimal;
 import java.time.Clock;
-import java.util.List;
 import java.util.Optional;
 import org.springframework.stereotype.Component;
 
 /**
  * Enforces the tenant's configured limits for a prospective charge. The month is the calendar month in
- * {@link BillingConstants#ZONE}; only PENDING and APPROVED transactions count. Unset limits are not enforced.
+ * {@link BillingConstants#ZONE}; only the transactions in
+ * {@link TransactionStatus#COUNTED_FOR_LIMITS} count (in-flight ones and APPROVED), so a canceled, expired, declined or
+ * failed payment frees its quota. Unset limits are not enforced.
  */
 @Component
 public class LimitsEnforcer {
-
-	private static final List<TransactionStatus> COUNTED = List.of(TransactionStatus.PENDING,
-			TransactionStatus.APPROVED);
 
 	private final TransactionRepository transactions;
 	private final TenantLimitsRepository limits;
@@ -33,7 +31,7 @@ public class LimitsEnforcer {
 		this.clock = clock;
 	}
 
-	/** PENDING + APPROVED usage of the tenant in the current Guayaquil month (what the monthly limits count). */
+	/** In-flight + APPROVED usage of the tenant in the current Guayaquil month (what the monthly limits count). */
 	public record Usage(long count, BigDecimal amount) {
 	}
 
@@ -49,11 +47,11 @@ public class LimitsEnforcer {
 	}
 
 	private long countUsed(Long tenantId, MonthWindow window) {
-		return transactions.countInWindow(tenantId, COUNTED, window.from(), window.to());
+		return transactions.countInWindow(tenantId, TransactionStatus.COUNTED_FOR_LIMITS, window.from(), window.to());
 	}
 
 	private BigDecimal amountUsed(Long tenantId, MonthWindow window) {
-		return transactions.sumInWindow(tenantId, COUNTED, window.from(), window.to());
+		return transactions.sumInWindow(tenantId, TransactionStatus.COUNTED_FOR_LIMITS, window.from(), window.to());
 	}
 
 	/** @throws LimitExceededException naming the first limit the new {@code amount} would break */

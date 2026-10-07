@@ -4,11 +4,14 @@ import com.kodicia.billing.transactions.domain.TransactionStatus;
 import java.util.Optional;
 import java.util.Set;
 
-/** The webhook events: one per final transaction status. PENDING emits nothing. */
+/**
+ * The webhook events: one {@code transaction.<status>} per FINAL transaction status (approved, declined, canceled, expired,
+ * failed). The in-flight states (PENDING, QUEUED, AWAITING_PAYMENT) emit nothing.
+ */
 public final class WebhookEvent {
 
 	public static final Set<String> TYPES = Set.of("transaction.approved", "transaction.declined",
-			"transaction.failed");
+			"transaction.canceled", "transaction.expired", "transaction.failed");
 
 	private WebhookEvent() {
 	}
@@ -17,8 +20,10 @@ public final class WebhookEvent {
 		return switch (status) {
 			case APPROVED -> Optional.of("transaction.approved");
 			case DECLINED -> Optional.of("transaction.declined");
+			case CANCELED -> Optional.of("transaction.canceled");
+			case EXPIRED -> Optional.of("transaction.expired");
 			case FAILED -> Optional.of("transaction.failed");
-			case PENDING -> Optional.empty();
+			case PENDING, QUEUED, AWAITING_PAYMENT -> Optional.empty();
 		};
 	}
 }

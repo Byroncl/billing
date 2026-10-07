@@ -14,10 +14,12 @@ public record PaymentResponse(@Schema(example = "3f0c9d1e-5b7a-4c2e-9a41-0d6f8e2
 				+ "Absent for gateways charged by the server.", nullable = true) PaymentAction action) {
 
 	public static PaymentResponse from(Transaction t) {
-		return new PaymentResponse(t.getPublicId(), t.getStatus(), null);
+		return new PaymentResponse(t.getPublicId(), TransactionStatus.PENDING, null);
 	}
 
 	public static PaymentResponse from(Transaction t, PaymentAction action) {
-		return new PaymentResponse(t.getPublicId(), t.getStatus(), action);
+		// Always the initial status: a link gateway moves to AWAITING_PAYMENT right after, but the pay answer is
+		// "accepted, poll the result" whatever the timing (the T15 contract).
+		return new PaymentResponse(t.getPublicId(), TransactionStatus.PENDING, action);
 	}
 }

@@ -16,6 +16,8 @@ import com.kodicia.billing.gateways.service.CredentialsCipher;
 import com.kodicia.billing.tenants.domain.Tenant;
 import com.kodicia.billing.tenants.repository.TenantRepository;
 import com.kodicia.billing.transactions.domain.CheckoutSession;
+import com.kodicia.billing.transactions.domain.EventType;
+import com.kodicia.billing.transactions.domain.Source;
 import com.kodicia.billing.transactions.domain.Transaction;
 import com.kodicia.billing.transactions.domain.TransactionStatus;
 import com.kodicia.billing.transactions.repository.CheckoutSessionRepository;
@@ -193,7 +195,9 @@ public abstract class TransactionsTestSupport {
 		Transaction t = Transaction.create(tenant.getId(), tg.getId(), s.session().getId(), externalId,
 				new BigDecimal(amount), "desc", Map.of("k", "v"), createdAt);
 		if (status != TransactionStatus.PENDING) {
-			t.applyResult(status, "ref-" + status);
+			// Seeds the status through the domain method (the table is enforced); the event is not persisted here.
+			t.transitionTo(EventType.forStatus(status), null, Source.SYSTEM, null,
+					status.isFinal() ? "ref-" + status : null, Instant.now());
 		}
 		return transactions.saveAndFlush(t);
 	}

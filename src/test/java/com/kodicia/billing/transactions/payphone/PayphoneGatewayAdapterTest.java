@@ -262,31 +262,50 @@ class PayphoneGatewayAdapterTest {
 		assertThat(r.method()).isEqualTo("GET");
 		assertThat(r.path()).isEqualTo("/api/Sale/client/ABCDEFGHJKLMNP");
 		assertThat(r.header("Authorization")).isEqualTo("Bearer " + TOKEN);
-		assertThat(result).hasValue(ChargeResult.approved("987654"));
+		assertThat(result).hasValue(ChargeResult.approved("987654", "3"));
 	}
 
 	@Test
 	void mapsApprovedCanceledAndPending() {
 		SERVER.sale = r -> Reply.ok("{\"statusCode\":3,\"transactionId\":\"abc\"}");
-		assertThat(query("R1")).hasValue(ChargeResult.approved("abc"));
+		assertThat(query("R1")).hasValue(ChargeResult.approved("abc", "3"));
 		SERVER.sale = r -> Reply.ok("{\"statusCode\":2,\"transactionStatus\":\"Canceled\",\"transactionId\":55}");
-		assertThat(query("R1")).hasValue(ChargeResult.declined("55"));
+		assertThat(query("R1")).hasValue(ChargeResult.canceled("55", "2"));
 		SERVER.sale = r -> Reply.ok("{\"statusCode\":1,\"transactionStatus\":\"Pending\"}");
 		assertThat(query("R1")).isEmpty();
 	}
 
 	@Test
+	void payphoneNeverProducesDeclinedBecauseItsCanceledDoesNotSeparateCustomerFromBank() {
+		for (String body : new String[] { "{\"statusCode\":2}", "{\"transactionStatus\":\"Canceled\"}",
+				"{\"transactionStatus\":\"Cancelled\"}", "{\"transactionStatus\":\"Declined\"}",
+				"{\"transactionStatus\":\"Rejected\"}" }) {
+			SERVER.sale = r -> Reply.ok(body);
+			ChargeResult result = query("R1").orElseThrow();
+			assertThat(result.outcome()).as(body).isEqualTo(ChargeResult.Outcome.CANCELED);
+			assertThat(result.providerStatus()).as(body).isEqualTo("2");
+		}
+	}
+
+	@Test
+	void theProviderStatusIsAFixedShortCodeNeverProviderText() {
+		SERVER.sale = r -> Reply.ok("{\"statusCode\":3,\"transactionStatus\":\"Approved " + TOKEN
+				+ "\",\"transactionId\":1}");
+		assertThat(query("R1").orElseThrow().providerStatus()).isEqualTo("3").doesNotContain(TOKEN);
+	}
+
+	@Test
 	void toleratesStatusTextOnlyKeyCaseArraysAndStringCodes() {
 		SERVER.sale = r -> Reply.ok("{\"transactionStatus\":\"Approved\",\"transactionId\":7}");
-		assertThat(query("R1")).hasValue(ChargeResult.approved("7"));
+		assertThat(query("R1")).hasValue(ChargeResult.approved("7", "3"));
 		SERVER.sale = r -> Reply.ok("{\"transactionStatus\":\"Canceled\"}");
-		assertThat(query("R1")).hasValue(ChargeResult.declined(null));
+		assertThat(query("R1")).hasValue(ChargeResult.canceled(null, "2"));
 		SERVER.sale = r -> Reply.ok("{\"StatusCode\":3,\"TransactionId\":8}");
-		assertThat(query("R1")).hasValue(ChargeResult.approved("8"));
+		assertThat(query("R1")).hasValue(ChargeResult.approved("8", "3"));
 		SERVER.sale = r -> Reply.ok("{\"statusCode\":\"3\",\"transactionId\":9}");
-		assertThat(query("R1")).hasValue(ChargeResult.approved("9"));
+		assertThat(query("R1")).hasValue(ChargeResult.approved("9", "3"));
 		SERVER.sale = r -> Reply.ok("[{\"statusCode\":3,\"transactionId\":10}]");
-		assertThat(query("R1")).hasValue(ChargeResult.approved("10"));
+		assertThat(query("R1")).hasValue(ChargeResult.approved("10", "3"));
 		SERVER.sale = r -> Reply.ok("{\"statusCode\":99,\"transactionStatus\":\"Strange\"}");
 		assertThat(query("R1")).isEmpty();
 		SERVER.sale = r -> Reply.ok("{}");

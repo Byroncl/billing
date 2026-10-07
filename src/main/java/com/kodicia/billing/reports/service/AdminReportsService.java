@@ -108,11 +108,11 @@ public class AdminReportsService {
 		}
 		return repository.rankTenants(range.from(), range.to(), limit).stream()
 				.map(r -> new TenantSummary(r.publicId(), r.name(), r.slug(), ReportsService.summarize(
-						List.of(r.pending(), r.approved(), r.declined(), r.failed()))))
+						List.of(r.pending(), r.approved(), r.declined(), r.failed(), r.canceled(), r.expired()))))
 				.toList();
 	}
 
-	/** Current Guayaquil month and day totals, tenant flags and stuck PENDING charges: four statements. */
+	/** Current Guayaquil month and day totals, tenant flags and stuck in-flight payments: four statements. */
 	public PlatformOverview overview() {
 		Instant now = clock.instant();
 		MonthWindow month = MonthWindow.containing(now, BillingConstants.ZONE);
@@ -132,7 +132,7 @@ public class AdminReportsService {
 	/**
 	 * Tenants whose current-month usage of the monthly count or amount limit is at least {@code threshold} percent
 	 * (rounded to 2 decimals like the merchant report), highest percentage first, then name; at most {@code limit}
-	 * of them, with the total number of alerting tenants. PENDING + APPROVED count, as in the limits enforcer.
+	 * of them, with the total number of alerting tenants. In-flight + APPROVED count, as in the limits enforcer.
 	 *
 	 * @throws InvalidQueryException when {@code threshold} is outside 1..200 or {@code limit} outside 1..200
 	 */

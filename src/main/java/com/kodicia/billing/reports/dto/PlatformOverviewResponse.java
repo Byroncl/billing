@@ -6,7 +6,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 
 @Schema(description = "Platform health: tenants by flag, the current Guayaquil month's totals over all tenants, "
-		+ "today's totals (Guayaquil day) and the charges stuck in PENDING.")
+		+ "today's totals (Guayaquil day) and the payments stuck in flight (PENDING, QUEUED, AWAITING_PAYMENT).")
 public record PlatformOverviewResponse(
 		TenantCountsResponse tenants,
 		@Schema(description = "Start of the current Guayaquil month (inclusive).") Instant periodStart,
@@ -18,9 +18,9 @@ public record PlatformOverviewResponse(
 				+ "transaction.", nullable = true, example = "0.9200") BigDecimal approvalRate,
 		@Schema(description = "Transactions created today (Guayaquil day), in any status.", example = "42") long todayCount,
 		@Schema(description = "Sum in USD of the approved transactions created today.", example = "1520.00") BigDecimal todayApprovedAmount,
-		@Schema(description = "Transactions still PENDING after more than `pendingThresholdMinutes` minutes, of any "
+		@Schema(description = "Transactions still in flight (PENDING, QUEUED, AWAITING_PAYMENT) after more than `pendingThresholdMinutes` minutes, of any "
 				+ "period: a health signal for stuck charges.", example = "3") long pendingOlderThanMinutes,
-		@Schema(description = "The age in minutes after which a PENDING transaction is counted as stuck "
+		@Schema(description = "The age in minutes after which an in-flight transaction is counted as stuck "
 				+ "(`kodicia.outbox.reconcile-after-minutes`).", example = "10") int pendingThresholdMinutes) {
 
 	@Schema(name = "TenantCounts", description = "Tenants by flag. `inactive` is not active; `blocked` is independent "

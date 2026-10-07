@@ -41,13 +41,13 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long>,
 	int claimStatusCheck(@Param("id") Long id, @Param("now") Instant now, @Param("notAfter") Instant notAfter);
 
 	/**
-	 * Ids of transactions in {@code status} created before {@code cutoff} that have no job of {@code jobType}. Link
+	 * Ids of transactions in one of {@code statuses} created before {@code cutoff} that have no job of {@code jobType}. Link
 	 * transactions (they carry a gateway client ref) are verified, never charged, so they are excluded.
 	 */
-	@Query("select t.id from Transaction t where t.status = :status and t.createdAt < :cutoff "
+	@Query("select t.id from Transaction t where t.status in :statuses and t.createdAt < :cutoff "
 			+ "and t.gatewayClientRef is null and not exists (select j.id from OutboxJob j where j.type = :jobType and j.aggregateId = t.id) "
 			+ "order by t.createdAt")
-	List<Long> findPendingWithoutJob(@Param("status") TransactionStatus status, @Param("cutoff") Instant cutoff,
+	List<Long> findPendingWithoutJob(@Param("statuses") Collection<TransactionStatus> statuses, @Param("cutoff") Instant cutoff,
 			@Param("jobType") String jobType, Pageable pageable);
 
 	@Query("select coalesce(sum(t.amount), 0) from Transaction t where t.tenantId = :tenantId "

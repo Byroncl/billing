@@ -76,7 +76,19 @@ class OpenApiConfig {
 						+ "a retry by the same key replays the original session, and another key of your tenant using the same string "
 						+ "creates its own. Your frontend hands the token and your public key to the widget, which pays the session with "
 						+ "the `X-Checkout-Token` and `X-Public-Key` headers (see the Widget API). Afterwards read the session or its "
-						+ "transaction with this API.",
+						+ "transaction with this API.\n\n"
+						+ "**Transaction statuses:** `PENDING` (created, being processed with the provider), `QUEUED` (waiting for a slot "
+						+ "to create the payment link), `AWAITING_PAYMENT` (payment link ready, waiting for the customer: it does not mean "
+						+ "the customer is paying) and the final statuses `APPROVED`, `DECLINED` (rejected by the bank or gateway), "
+						+ "`CANCELED` (canceled by the customer or the provider), `EXPIRED` (the payment link expired unpaid) and `FAILED` "
+						+ "(technical error). `PENDING`, `QUEUED` and `AWAITING_PAYMENT` are in-flight: they count against the monthly "
+						+ "limits together with `APPROVED`, while a canceled, expired, declined or failed payment frees its quota. A final "
+						+ "status never changes. In the reports `pending` is every in-flight status, `canceled` and `expired` have their own "
+						+ "buckets and the `approvalRate` is approved / (approved + declined + failed). Some providers cannot tell a "
+						+ "customer cancellation from a bank rejection: their rejected payments are reported as `CANCELED`.\n\n"
+						+ "**Webhooks:** when a transaction reaches a final status your webhook receives exactly one signed event: "
+						+ "`transaction.approved`, `transaction.declined`, `transaction.canceled`, `transaction.expired` or "
+						+ "`transaction.failed`. In-flight statuses emit nothing. `data.status` carries the status.",
 				new String[] { "/api/v1/merchant/**" },
 				schemes(API_KEY_AUTH, new SecurityScheme().type(SecurityScheme.Type.APIKEY).in(SecurityScheme.In.HEADER)
 						.name("X-API-Key")

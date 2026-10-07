@@ -230,7 +230,7 @@ class WebhookJobHandlerTest extends TransactionsTestSupport {
 	void nullMetadataAndReferenceStillProduceValidJson() throws Exception {
 		Merchant m = configured(URL, SECRET);
 		Transaction t = finalTransaction(m, TransactionStatus.FAILED);
-		t.applyResult(TransactionStatus.FAILED, null);
+		org.springframework.test.util.ReflectionTestUtils.setField(t, "gatewayReference", null);
 		transactions.saveAndFlush(t);
 		handler.handle(job(t));
 		JsonNode data = json.readTree(sender.requests.get(0).body()).get("data");

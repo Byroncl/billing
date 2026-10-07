@@ -42,12 +42,12 @@ class PgSchemaTest extends PgIntegrationTest {
 	TenantSettingsRepository settings;
 
 	@Test
-	void allSeventeenMigrationsAppliedOnAnEmptyDatabaseAndHibernateValidatesTheSchema() {
+	void allMigrationsAppliedOnAnEmptyDatabaseAndHibernateValidatesTheSchema() {
 		List<Map<String, Object>> history = jdbc.queryForList(
 				"select version, success from flyway_schema_history where version is not null order by installed_rank");
-		assertThat(history).hasSize(17).allSatisfy(row -> assertThat(row.get("success")).isEqualTo(true));
+		assertThat(history).hasSize(18).allSatisfy(row -> assertThat(row.get("success")).isEqualTo(true));
 		assertThat(history).extracting(row -> row.get("version"))
-				.containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17");
+				.containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18");
 		// The context only starts when ddl-auto=validate accepts every mapped entity against the migrated schema.
 		assertThat(environment.getProperty("spring.jpa.hibernate.ddl-auto")).isEqualTo("validate");
 		assertThat(jdbc.queryForObject("select version()", String.class)).contains("PostgreSQL 16");
@@ -146,7 +146,7 @@ class PgSchemaTest extends PgIntegrationTest {
 				+ "(gen_random_uuid(), ?, ?, 'o', 5.00, ?, 'BOGUS', now(), now(), now())", m.id(),
 				m.tenantGateway().getId(), "h-" + UUID.randomUUID()))
 				.isInstanceOf(DataIntegrityViolationException.class);
-		assertThat(TransactionStatus.values()).hasSize(4);
+		assertThat(TransactionStatus.values()).hasSize(8);
 	}
 
 	@Test

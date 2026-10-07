@@ -6,8 +6,10 @@ import jakarta.persistence.PersistenceContext;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Repository;
 
 /**
@@ -34,21 +36,22 @@ public class TransactionReportRepository {
 
 	/** One tenant of the cross-tenant ranking with its per-status figures (zero rows for statuses it has none of). */
 	public record TenantRankRow(UUID publicId, String name, String slug, StatusRow pending, StatusRow approved,
-			StatusRow declined, StatusRow failed) {
+			StatusRow declined, StatusRow failed, StatusRow canceled, StatusRow expired) {
 	}
 
 	/**
 	 * Monthly usage of one tenant that has at least one monthly limit configured ({@code countLimit} and
-	 * {@code amountLimit} are null when that limit is not set); PENDING + APPROVED only, like the limits enforcer.
+	 * {@code amountLimit} are null when that limit is not set); in-flight + APPROVED only, like the limits enforcer.
 	 */
 	public record LimitUsageRow(UUID tenantPublicId, String tenantName, Integer countLimit, BigDecimal amountLimit,
 			long usedCount, BigDecimal usedAmount) {
 	}
 
-	private static final String PENDING = "com.kodicia.billing.transactions.domain.TransactionStatus.PENDING";
-	private static final String APPROVED = "com.kodicia.billing.transactions.domain.TransactionStatus.APPROVED";
-	private static final String DECLINED = "com.kodicia.billing.transactions.domain.TransactionStatus.DECLINED";
-	private static final String FAILED = "com.kodicia.billing.transactions.domain.TransactionStatus.FAILED";
+	private static final String STATUS_PREFIX = "com.kodicia.billing.transactions.domain.TransactionStatus.";
+	private static final String APPROVED = STATUS_PREFIX + "APPROVED";
+	/** The in-flight statuses (the "pending" bucket) and those the limits count, both from the one definition. */
+	private static final String IN_FLIGHT = inList(TransactionStatus.IN_FLIGHT);
+	private static final String COUNTED_FOR_LIMITS = inList(TransactionStatus.COUNTED_FOR_LIMITS);
 	private static final long SECONDS_PER_DAY = 86_400L;
 
 	@PersistenceContext
@@ -133,20 +136,34 @@ public class TransactionReportRepository {
 	 */
 	public List<TenantRankRow> rankTenants(Instant from, Instant to, int limit) {
 		String approvedAmount = "sum(case when t.status = " + APPROVED + " then t.amount else 0 end)";
-		List<Object[]> rows = em.createQuery("select tn.publicId, tn.name, tn.slug, " + statusColumns(PENDING) + ", "
-				+ statusColumns(APPROVED) + ", " + statusColumns(DECLINED) + ", " + statusColumns(FAILED)
+		// pending = every in-flight status; canceled and expired are their own buckets.
+		List<Object[]> rows = em.createQuery("select tn.publicId, tn.name, tn.slug, "
+				+ statusColumns("t.status in (" + IN_FLIGHT + ")") + ", " + statusColumns(is(TransactionStatus.APPROVED)) + ", "
+				+ statusColumns(is(TransactionStatus.DECLINED)) + ", " + statusColumns(is(TransactionStatus.FAILED)) + ", "
+				+ statusColumns(is(TransactionStatus.CANCELED)) + ", " + statusColumns(is(TransactionStatus.EXPIRED))
 				+ " from Transaction t join Tenant tn on tn.id = t.tenantId "
 				+ "where t.createdAt >= :from and t.createdAt < :to group by tn.id, tn.publicId, tn.name, tn.slug "
 				+ "order by " + approvedAmount + " desc, tn.name asc, tn.id asc", Object[].class)
 				.setParameter("from", from).setParameter("to", to).setMaxResults(limit).getResultList();
 		return rows.stream().map(r -> new TenantRankRow((UUID) r[0], (String) r[1], (String) r[2], status(TransactionStatus.PENDING, r[3], r[4]),
 				status(TransactionStatus.APPROVED, r[5], r[6]), status(TransactionStatus.DECLINED, r[7], r[8]),
-				status(TransactionStatus.FAILED, r[9], r[10]))).toList();
+				status(TransactionStatus.FAILED, r[9], r[10]), status(TransactionStatus.CANCELED, r[11], r[12]),
+				status(TransactionStatus.EXPIRED, r[13], r[14]))).toList();
 	}
 
-	private static String statusColumns(String status) {
-		return "sum(case when t.status = " + status + " then 1 else 0 end), sum(case when t.status = " + status
+	/** Enum literals of the statuses as a JPQL list, for example {@code a.PENDING, a.QUEUED}; never user input. */
+	private static String inList(Collection<TransactionStatus> statuses) {
+		return statuses.stream().map(s -> STATUS_PREFIX + s.name()).collect(Collectors.joining(", "));
+	}
+
+	/** Count and amount of the transactions matching {@code condition} (conditional aggregates, one statement). */
+	private static String statusColumns(String condition) {
+		return "sum(case when " + condition + " then 1 else 0 end), sum(case when " + condition
 				+ " then t.amount else 0 end)";
+	}
+
+	private static String is(TransactionStatus status) {
+		return "t.status = " + STATUS_PREFIX + status.name();
 	}
 
 	private static StatusRow status(TransactionStatus status, Object count, Object amount) {
@@ -154,7 +171,7 @@ public class TransactionReportRepository {
 	}
 
 	/**
-	 * Tenants with a monthly count or amount limit whose usage in {@code [from, to)} (PENDING + APPROVED, exactly the
+	 * Tenants with a monthly count or amount limit whose usage in {@code [from, to)} (in-flight + APPROVED, exactly the
 	 * limits enforcer's rule) is at least {@code threshold} percent. The percentage the API shows is
 	 * {@code used * 100 / limit} rounded HALF_UP to 2 decimals, so {@code rounded >= threshold} is exactly
 	 * {@code used * 100 * 200 >= (threshold * 200 - 1) * limit}; that integer form is evaluated in HAVING, so only
@@ -167,7 +184,7 @@ public class TransactionReportRepository {
 		String amount = "l.monthlyTransactionAmountLimit";
 		List<Object[]> rows = em.createQuery("select tn.publicId, tn.name, " + count + ", " + amount
 				+ ", count(t), sum(t.amount) from TenantLimits l join Tenant tn on tn.id = l.tenantId "
-				+ "left join Transaction t on t.tenantId = l.tenantId and t.status in (" + PENDING + ", " + APPROVED
+				+ "left join Transaction t on t.tenantId = l.tenantId and t.status in (" + COUNTED_FOR_LIMITS
 				+ ") and t.createdAt >= :from and t.createdAt < :to "
 				+ "where " + count + " is not null or " + amount + " is not null "
 				+ "group by tn.id, tn.publicId, tn.name, " + count + ", " + amount + " "
@@ -178,10 +195,10 @@ public class TransactionReportRepository {
 				((Number) r[4]).longValue(), money(r[5]))).toList();
 	}
 
-	/** PENDING transactions created strictly before {@code cutoff}, whatever the tenant or month (stuck charges). */
+	/** In-flight transactions (any in-flight status) created strictly before {@code cutoff}, whatever the tenant or month. */
 	public long countPendingCreatedBefore(Instant cutoff) {
-		return em.createQuery("select count(t) from Transaction t where t.status = " + PENDING
-				+ " and t.createdAt < :cutoff", Long.class).setParameter("cutoff", cutoff).getSingleResult();
+		return em.createQuery("select count(t) from Transaction t where t.status in (" + IN_FLIGHT
+				+ ") and t.createdAt < :cutoff", Long.class).setParameter("cutoff", cutoff).getSingleResult();
 	}
 
 	private static BigDecimal money(Object sum) {

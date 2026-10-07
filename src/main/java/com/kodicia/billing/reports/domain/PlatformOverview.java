@@ -5,7 +5,7 @@ import java.time.Instant;
 
 /**
  * Platform health numbers: tenants by flag, the current Guayaquil month's totals over all tenants, today's
- * (Guayaquil day) totals and the number of charges stuck in PENDING for more than {@code pendingThresholdMinutes}.
+ * (Guayaquil day) totals and the number of payments stuck in flight (any in-flight status) for more than {@code pendingThresholdMinutes}.
  * {@code approvalRate} is {@code null} when the month has no settled transaction.
  */
 public record PlatformOverview(TenantCounts tenants, Instant periodStart, Instant periodEnd, long totalCount,

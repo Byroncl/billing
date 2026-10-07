@@ -165,16 +165,21 @@ public class ReportsService {
 		rows.forEach(r -> byStatus.merge(r.status(), new StatusTotal(r.count(), r.amount()),
 				(a, b) -> new StatusTotal(a.count() + b.count(), a.amount().add(b.amount()))));
 		Function<TransactionStatus, StatusTotal> get = s -> byStatus.getOrDefault(s, StatusTotal.ZERO);
-		StatusTotal pending = get.apply(TransactionStatus.PENDING);
+		// "pending" is every in-flight status (PENDING, QUEUED, AWAITING_PAYMENT).
+		StatusTotal pending = TransactionStatus.IN_FLIGHT.stream().map(get).reduce(StatusTotal.ZERO,
+				(a, b) -> new StatusTotal(a.count() + b.count(), a.amount().add(b.amount())));
 		StatusTotal approved = get.apply(TransactionStatus.APPROVED);
 		StatusTotal declined = get.apply(TransactionStatus.DECLINED);
 		StatusTotal failed = get.apply(TransactionStatus.FAILED);
+		StatusTotal canceled = get.apply(TransactionStatus.CANCELED);
+		StatusTotal expired = get.apply(TransactionStatus.EXPIRED);
 		long total = byStatus.values().stream().mapToLong(StatusTotal::count).sum();
+		// Canceled and expired payments are customer behavior and are reported separately: they stay out of the rate.
 		long settled = approved.count() + declined.count() + failed.count();
 		BigDecimal rate = settled == 0 ? null
 				: BigDecimal.valueOf(approved.count()).divide(BigDecimal.valueOf(settled), 4, RoundingMode.HALF_UP);
 		BigDecimal average = approved.count() == 0 ? null
 				: approved.amount().divide(BigDecimal.valueOf(approved.count()), 2, RoundingMode.HALF_UP);
-		return new Summary(pending, approved, declined, failed, total, approved.amount(), rate, average);
+		return new Summary(pending, approved, declined, failed, canceled, expired, total, approved.amount(), rate, average);
 	}
 }

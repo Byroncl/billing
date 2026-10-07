@@ -6,9 +6,9 @@ import com.kodicia.billing.outbox.OutboxJob;
 import com.kodicia.billing.outbox.OutboxJobHandler;
 import com.kodicia.billing.transactions.adapter.PaymentGatewayAdapter;
 import com.kodicia.billing.transactions.adapter.PaymentGatewayRegistry;
+import com.kodicia.billing.transactions.domain.Source;
 import com.kodicia.billing.transactions.domain.Transaction;
 import com.kodicia.billing.transactions.domain.TransactionNotFoundException;
-import com.kodicia.billing.transactions.domain.TransactionStatus;
 import com.kodicia.billing.transactions.repository.TransactionRepository;
 import java.time.Clock;
 import java.time.Duration;
@@ -22,8 +22,8 @@ import org.springframework.stereotype.Component;
 /**
  * Learns the outcome of a link-based payment by querying the gateway (the payment page does not call back). Runs
  * outside any database transaction. While the customer has not paid it keeps waiting with its own schedule (5 s, 5 s,
- * 10 s, 10 s, 15 s, 15 s, then every 30 s) until the link expiry plus a 2-minute grace, then finalizes the transaction as
- * FAILED (expired). Errors calling the gateway are transient retries with fixed reasons and never finalize anything.
+ * 10 s, 10 s, 15 s, 15 s, then every 30 s) until the link expiry plus a 2-minute grace, then finalizes the in-flight transaction as
+ * EXPIRED (reason LINK_TTL_ELAPSED). Errors calling the gateway are transient retries with fixed reasons and never finalize anything.
  */
 @Component
 public class PaymentVerifyJobHandler implements OutboxJobHandler {
@@ -74,7 +74,7 @@ public class PaymentVerifyJobHandler implements OutboxJobHandler {
 		if (transaction == null) {
 			return JobOutcome.skipped();
 		}
-		if (transaction.getStatus() != TransactionStatus.PENDING) {
+		if (!transaction.getStatus().isInFlight()) {
 			return JobOutcome.done();
 		}
 		TenantGateway gateway = gateways.byIds(Set.of(transaction.getTenantGatewayId()))
@@ -89,14 +89,14 @@ public class PaymentVerifyJobHandler implements OutboxJobHandler {
 		Duration delay = delayAfter(job.getAttempts());
 		if (!clock.instant().isBefore(deadline(transaction, adapter.get()))) {
 			try {
-				payments.failIfPending(transaction.getId());
+				payments.expireIfInFlight(transaction.getId(), Source.WORKER);
 				return JobOutcome.done();
 			}
 			catch (ObjectOptimisticLockingFailureException e) {
 				return JobOutcome.retry("Concurrent modification", delay);
 			}
 		}
-		LinkPaymentVerifier.Result result = verifier.check(transaction, gateway);
+		LinkPaymentVerifier.Result result = verifier.check(transaction, gateway, Source.WORKER);
 		return result == LinkPaymentVerifier.Result.SETTLED ? JobOutcome.done()
 				: JobOutcome.retry(result.reason(), delay);
 	}
@@ -108,11 +108,11 @@ public class PaymentVerifyJobHandler implements OutboxJobHandler {
 		return expiry.plus(GRACE);
 	}
 
-	/** The outbox deadline passed: the transaction, if still PENDING, becomes FAILED. */
+	/** The outbox deadline passed: the transaction, if still in flight, becomes EXPIRED (source SYSTEM). */
 	@Override
 	public void onExhausted(OutboxJob job) {
 		try {
-			payments.failIfPending(job.getAggregateId());
+			payments.expireIfInFlight(job.getAggregateId(), Source.SYSTEM);
 		}
 		catch (TransactionNotFoundException e) {
 			// Nothing to fail.

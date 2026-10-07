@@ -168,7 +168,7 @@ public class PayphoneCommittedFlowTest extends PayphoneTestSupport {
 		worker.runOnce();
 
 		assertThat(jdbc.queryForObject("select status from transactions where id = ?", String.class, id))
-				.isEqualTo("FAILED");
+				.isEqualTo("EXPIRED");
 		assertThat(jobCount("WEBHOOK", id)).isEqualTo(1);
 	}
 

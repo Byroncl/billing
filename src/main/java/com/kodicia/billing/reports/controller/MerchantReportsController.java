@@ -35,8 +35,8 @@ public class MerchantReportsController {
 	}
 
 	@GetMapping("/summary")
-	@Operation(summary = "Summary of the period", description = "Count and USD amount per status (PENDING, APPROVED, "
-			+ "DECLINED, FAILED), the total count, the approved amount, the approval rate and the average approved "
+	@Operation(summary = "Summary of the period", description = "Count and USD amount per status (`pending` = every in-flight status: PENDING, QUEUED, AWAITING_PAYMENT; "
+			+ "`approved`, `declined`, `failed`, `canceled`, `expired`), the total count, the approved amount, the approval rate and the average approved "
 			+ "ticket." + RANGE)
 	public SummaryResponse summary(
 			@Parameter(description = "Start of the period, inclusive (ISO-8601 instant). Default: start of the current "
@@ -81,8 +81,8 @@ public class MerchantReportsController {
 	@GetMapping("/limits-usage")
 	@Operation(summary = "Usage of the monthly limits", description = "For the current Guayaquil month: the tenant's "
 			+ "configured limit (null when not configured), what was used, what remains and the percentage used, for "
-			+ "the monthly transaction count and the monthly amount, plus the per-transaction maximum. PENDING and "
-			+ "APPROVED transactions count, as when a charge is checked against the limits. Takes no parameters.")
+			+ "the monthly transaction count and the monthly amount, plus the per-transaction maximum. In-flight (PENDING, QUEUED, "
+			+ "AWAITING_PAYMENT) and APPROVED transactions count, as when a charge is checked against the limits. Takes no parameters.")
 	public LimitsUsageResponse limitsUsage() {
 		Long tenantId = MerchantContext.requireScope(ApiKeyScope.TRANSACTIONS_READ).tenantId();
 		return LimitsUsageResponse.from(reports.limitsUsage(tenantId));
