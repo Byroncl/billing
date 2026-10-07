@@ -50,12 +50,36 @@ final class RequestPaths {
 
 	/** True when the request targets {@code prefix} or anything under it, after normalization. */
 	static boolean isUnder(HttpServletRequest request, String prefix) {
-		String path = decoded(request);
+		String path = normalized(request);
 		if (path == null) {
 			return true; // malformed escape: treat as protected
 		}
-		path = path.replaceAll(";[^/]*", "").replaceAll("/{2,}", "/");
-		path = StringUtils.cleanPath(path).toLowerCase(Locale.ROOT);
 		return path.equals(prefix) || path.startsWith(prefix + "/");
+	}
+
+	/**
+	 * Fail-closed superset of {@link #isUnder}: also true when the normalized path merely BEGINS with the prefix text
+	 * ({@code /api/v1/tenantsX}, a trailing control character, ...). Used by the platform filter so that no spelling
+	 * that a container or handler mapping could still resolve to an admin endpoint escapes authentication. The price
+	 * is a 401 instead of a 404 for a few nonexistent look-alike paths, which is the safe side to err on.
+	 */
+	static boolean isUnderOrPrefixedBy(HttpServletRequest request, String prefix) {
+		String path = normalized(request);
+		return path == null || path.startsWith(prefix);
+	}
+
+	/** Decoded once, {@code ;params} removed, empty segments collapsed, dot segments resolved, lowercased; null if malformed. */
+	private static String normalized(HttpServletRequest request) {
+		String path = decoded(request);
+		if (path == null) {
+			return null;
+		}
+		path = StringUtils.cleanPath(path.replaceAll(";[^/]*", "").replaceAll("/{2,}", "/"));
+		// cleanPath keeps ".." segments that climb above the root ("/../api/v1/x"); a proxy that resolves them the
+		// RFC 3986 way would land on "/api/v1/x", so they are dropped here too (the safe, stricter reading).
+		while (path.startsWith("/../") || path.equals("/..")) {
+			path = path.length() == 3 ? "/" : path.substring(3);
+		}
+		return path.toLowerCase(Locale.ROOT);
 	}
 }

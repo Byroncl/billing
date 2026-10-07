@@ -14,6 +14,16 @@ import org.springframework.context.annotation.Configuration;
 @Configuration(proxyBeanMethods = false)
 class AuthFilterConfig {
 
+	/** First of the authentication filters: protects the admin prefixes with a platform bearer token. */
+	@Bean
+	FilterRegistrationBean<PlatformAuthenticationFilter> platformAuthenticationFilter(
+			ObjectProvider<AccessTokenVerifier> verifier, ObjectProvider<PlatformUserLookup> users) {
+		FilterRegistrationBean<PlatformAuthenticationFilter> bean = new FilterRegistrationBean<>(
+				new PlatformAuthenticationFilter(verifier, users));
+		bean.setOrder(8);
+		return bean;
+	}
+
 	@Bean
 	FilterRegistrationBean<ApiKeyAuthenticationFilter> apiKeyAuthenticationFilter(ApiKeyAuthenticator authenticator) {
 		FilterRegistrationBean<ApiKeyAuthenticationFilter> bean = new FilterRegistrationBean<>(

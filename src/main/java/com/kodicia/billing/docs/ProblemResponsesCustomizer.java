@@ -74,7 +74,13 @@ class ProblemResponsesCustomizer implements OpenApiCustomizer {
 					codes.put("422", "A tenant limit was exceeded.");
 				}
 			}
+			case "auth" -> {
+				codes.put("400", "Invalid request: blank or oversized email or password.");
+				codes.put("401", "Invalid credentials.");
+			}
 			default -> {
+				codes.put("401", "Missing, invalid or expired access token, or its user is no longer active.");
+				codes.put("403", "The token is not a platform token.");
 				if (hasInput) {
 					codes.put("400", "Invalid request.");
 				}

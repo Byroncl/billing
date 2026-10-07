@@ -70,6 +70,29 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 		return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, ex.getMessage());
 	}
 
+	/** Every login failure is this one fixed response: the cause is never reported. */
+	@ExceptionHandler(com.kodicia.billing.login.InvalidCredentialsException.class)
+	ProblemDetail handleInvalidCredentials(com.kodicia.billing.login.InvalidCredentialsException ex) {
+		return ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED,
+				com.kodicia.billing.login.InvalidCredentialsException.DETAIL);
+	}
+
+	@ExceptionHandler(com.kodicia.billing.platform.domain.PlatformUserNotFoundException.class)
+	ProblemDetail handlePlatformUserNotFound(com.kodicia.billing.platform.domain.PlatformUserNotFoundException ex) {
+		return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, ex.getMessage());
+	}
+
+	@ExceptionHandler(com.kodicia.billing.platform.domain.DuplicatePlatformUserEmailException.class)
+	ProblemDetail handleDuplicatePlatformUserEmail(
+			com.kodicia.billing.platform.domain.DuplicatePlatformUserEmailException ex) {
+		return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
+	}
+
+	@ExceptionHandler(com.kodicia.billing.platform.domain.SelfLockoutException.class)
+	ProblemDetail handleSelfLockout(com.kodicia.billing.platform.domain.SelfLockoutException ex) {
+		return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
+	}
+
 	@ExceptionHandler(com.kodicia.billing.auth.MissingScopeException.class)
 	ProblemDetail handleMissingScope(com.kodicia.billing.auth.MissingScopeException ex) {
 		return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, ex.getMessage());

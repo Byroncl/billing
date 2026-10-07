@@ -34,7 +34,7 @@ import org.springframework.web.bind.annotation.RestController;
 @SpringBootTest
 @AutoConfigureMockMvc
 @Transactional
-@Import(ApiKeyAllowedIpsFlowTest.Probe.class)
+@Import({ ApiKeyAllowedIpsFlowTest.Probe.class, AdminAuthTestConfig.class })
 class ApiKeyAllowedIpsFlowTest {
 
 	static final String PROBE = "/api/v1/merchant/allowed-ips-probe";

@@ -1,5 +1,6 @@
 package com.kodicia.billing.docs;
 
+import com.kodicia.billing.auth.PlatformAuthenticationFilter;
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.info.Info;
@@ -11,12 +12,16 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-/** One OpenAPI document per audience: admin (internal dashboard), merchant (tenant backends) and widget (checkout). */
+/**
+ * One OpenAPI document per audience: admin (internal dashboard), auth (login), merchant (tenant backends) and widget
+ * (checkout).
+ */
 @Configuration(proxyBeanMethods = false)
 class OpenApiConfig {
 
 	static final String API_KEY_AUTH = "ApiKeyAuth";
 	static final String CHECKOUT_TOKEN = "CheckoutToken";
+	static final String BEARER_AUTH = "BearerAuth";
 
 	private static final String TITLE = "Kodicia Billing API";
 	private static final String INTRO = "Payment gateway provider for Ecuador. All amounts are in USD with 2 decimals. "
@@ -28,12 +33,28 @@ class OpenApiConfig {
 		this.version = version;
 	}
 
+	/** One document for the protected admin API; its paths come from the single list the protection filter uses. */
 	@Bean
 	GroupedOpenApi adminApi() {
 		return group("admin", "Admin API",
-				"Internal API for the dashboard: tenants, gateways, users, API keys, settings and limits. "
-						+ "**It currently has no authentication** (dashboard login is coming); do not expose it publicly.",
-				new String[] { "/api/v1/tenants/**", "/api/v1/gateways/**" }, null, null);
+				"Internal API for the dashboard: tenants, gateways, users, API keys, settings, limits and platform "
+						+ "users. Every endpoint requires `Authorization: Bearer <accessToken>` with a **platform** "
+						+ "token (log in at `POST /api/v1/auth/platform/login`); a tenant token is refused with 403. "
+						+ "Tokens are short-lived; deactivating or blocking a platform user cuts it off immediately.",
+				PlatformAuthenticationFilter.PROTECTED_PREFIXES.stream().map(prefix -> prefix + "/**")
+						.toArray(String[]::new),
+				BEARER_AUTH,
+				new SecurityScheme().type(SecurityScheme.Type.HTTP).scheme("bearer").bearerFormat("JWT")
+						.description("Short-lived platform access token returned by `POST /api/v1/auth/platform/login`."));
+	}
+
+	/** Public: the login endpoints that hand out the bearer tokens. */
+	@Bean
+	GroupedOpenApi authApi() {
+		return group("auth", "Auth API",
+				"Login endpoints (public, no token needed). A successful login returns a short-lived bearer token. "
+						+ "Platform tokens open the Admin API; tenant tokens are issued but nothing consumes them yet.",
+				new String[] { "/api/v1/auth/**" }, null, null);
 	}
 
 	@Bean

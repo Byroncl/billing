@@ -40,7 +40,7 @@ import org.springframework.web.bind.annotation.RestController;
 @SpringBootTest
 @AutoConfigureMockMvc
 @Transactional
-@Import(CheckoutOriginFlowTest.Probe.class)
+@Import({ CheckoutOriginFlowTest.Probe.class, AdminAuthTestConfig.class })
 class CheckoutOriginFlowTest {
 
 	static final String PATH = "/api/v1/checkout/origin-probe";

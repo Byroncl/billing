@@ -11,12 +11,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.kodicia.billing.gateways.service.CredentialsCipher;
 import java.time.Instant;
+import com.kodicia.billing.auth.AdminAuthTestConfig;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
@@ -26,6 +28,7 @@ import tools.jackson.databind.json.JsonMapper;
 /** The webhook secret endpoint over the real stack: one-time reveal, rotation, encryption at rest, no leaks. */
 @SpringBootTest
 @AutoConfigureMockMvc
+@Import(AdminAuthTestConfig.class)
 class WebhookSecretFlowTest {
 
 	@Autowired
