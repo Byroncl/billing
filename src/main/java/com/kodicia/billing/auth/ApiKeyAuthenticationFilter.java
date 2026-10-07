@@ -1,6 +1,7 @@
 package com.kodicia.billing.auth;
 
 import com.kodicia.billing.apikeys.domain.AllowedIps;
+import com.kodicia.billing.shared.DatabaseFailures;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -39,7 +40,14 @@ public class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
 			ProblemResponses.write(request, response, HttpStatus.UNAUTHORIZED, DETAIL);
 			return;
 		}
-		Optional<MerchantPrincipal> principal = authenticator.authenticate(raw.strip());
+		Optional<MerchantPrincipal> principal;
+		try {
+			principal = authenticator.authenticate(raw.strip());
+		}
+		catch (RuntimeException e) {
+			DatabaseFailures.failClosed(request, response, e, "api-key lookup");
+			return;
+		}
 		if (principal.isEmpty()) {
 			ProblemResponses.write(request, response, HttpStatus.UNAUTHORIZED, DETAIL);
 			return;
@@ -51,7 +59,13 @@ public class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
 			ProblemResponses.write(request, response, HttpStatus.FORBIDDEN, FORBIDDEN_DETAIL);
 			return;
 		}
-		authenticator.recordUse(merchant.apiKeyId());
+		try {
+			authenticator.recordUse(merchant.apiKeyId());
+		}
+		catch (RuntimeException e) {
+			DatabaseFailures.failClosed(request, response, e, "api-key use recording");
+			return;
+		}
 		request.setAttribute(MerchantContext.ATTRIBUTE, merchant);
 		chain.doFilter(request, response);
 	}

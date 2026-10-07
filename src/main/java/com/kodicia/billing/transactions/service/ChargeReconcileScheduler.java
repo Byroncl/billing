@@ -1,5 +1,6 @@
 package com.kodicia.billing.transactions.service;
 
+import com.kodicia.billing.shared.DatabaseFailures;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -25,7 +26,13 @@ class ChargeReconcileScheduler {
 			reconciler.reconcile();
 		}
 		catch (RuntimeException e) {
-			log.warn("Charge reconciliation failed: {}", e.getClass().getSimpleName());
+			// Never lets the scheduler thread die. An outage is one collapsed WARN per interval, no stack trace.
+			if (DatabaseFailures.isConnectionFailure(e)) {
+				DatabaseFailures.report("charge reconciliation", e);
+			}
+			else {
+				log.warn("Charge reconciliation failed: {}", e.getClass().getSimpleName());
+			}
 		}
 	}
 }

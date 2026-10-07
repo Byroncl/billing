@@ -1,6 +1,7 @@
 package com.kodicia.billing.auth;
 
 import com.kodicia.billing.apikeys.service.ApiKeySecrets;
+import com.kodicia.billing.shared.DatabaseFailures;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -63,14 +64,33 @@ public class CheckoutTokenFilter extends OncePerRequestFilter {
 			ProblemResponses.write(request, response, HttpStatus.UNAUTHORIZED, UNAUTHORIZED);
 			return;
 		}
-		Optional<CheckoutSessionAccess> found = sessions.findByTokenHash(ApiKeySecrets.hash(raw.strip()));
+		Optional<CheckoutSessionAccess> found;
+		try {
+			found = sessions.findByTokenHash(ApiKeySecrets.hash(raw.strip()));
+		}
+		catch (RuntimeException e) {
+			DatabaseFailures.failClosed(request, response, e, "checkout token lookup");
+			return;
+		}
 		if (found.isEmpty()) {
 			ProblemResponses.write(request, response, HttpStatus.UNAUTHORIZED, UNAUTHORIZED);
 			return;
 		}
 		CheckoutSessionAccess session = found.get();
 		// Checked before the session state so a foreign origin learns nothing about the session.
-		if (!originAllowed(request, response, session)) {
+		boolean originOk;
+		try {
+			originOk = originAllowed(request, response, session);
+		}
+		catch (RuntimeException e) {
+			// Nothing of the CORS answer survives: the 503 carries no Access-Control-Allow-Origin.
+			if (DatabaseFailures.isConnectionFailure(e)) {
+				response.reset();
+			}
+			DatabaseFailures.failClosed(request, response, e, "checkout origin policy");
+			return;
+		}
+		if (!originOk) {
 			ProblemResponses.write(request, response, HttpStatus.FORBIDDEN, ORIGIN_FORBIDDEN);
 			return;
 		}

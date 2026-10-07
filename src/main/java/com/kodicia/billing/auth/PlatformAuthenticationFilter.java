@@ -1,6 +1,7 @@
 package com.kodicia.billing.auth;
 
 import com.kodicia.billing.login.LoginKind;
+import com.kodicia.billing.shared.DatabaseFailures;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -65,7 +66,14 @@ public class PlatformAuthenticationFilter extends OncePerRequestFilter {
 			unauthorized(request, response);
 			return;
 		}
-		Optional<VerifiedAccessToken> verified = verify(tokens, raw);
+		Optional<VerifiedAccessToken> verified;
+		try {
+			verified = verify(tokens, raw);
+		}
+		catch (RuntimeException e) {
+			DatabaseFailures.failClosed(request, response, e, "platform token verification");
+			return;
+		}
 		if (verified.isEmpty()) {
 			unauthorized(request, response);
 			return;
@@ -75,7 +83,16 @@ public class PlatformAuthenticationFilter extends OncePerRequestFilter {
 			ProblemResponses.write(request, response, HttpStatus.FORBIDDEN, FORBIDDEN);
 			return;
 		}
-		if (!lookup.isActiveAndNotBlocked(token.subject())) {
+		boolean live;
+		try {
+			live = lookup.isActiveAndNotBlocked(token.subject());
+		}
+		catch (RuntimeException e) {
+			// A database outage is a 503, never the 401 of a refused token: the user may be perfectly valid.
+			DatabaseFailures.failClosed(request, response, e, "platform user lookup");
+			return;
+		}
+		if (!live) {
 			unauthorized(request, response);
 			return;
 		}
@@ -83,12 +100,18 @@ public class PlatformAuthenticationFilter extends OncePerRequestFilter {
 		chain.doFilter(request, response);
 	}
 
-	/** Any unexpected failure while verifying is a refusal, never a pass. */
+	/**
+	 * Any unexpected failure while verifying is a refusal, never a pass. The one exception is a database outage
+	 * (should a verifier ever consult the database): that propagates so the caller answers 503, not 401.
+	 */
 	private static Optional<VerifiedAccessToken> verify(AccessTokenVerifier tokens, String raw) {
 		try {
 			Optional<VerifiedAccessToken> result = tokens.verify(raw);
 			return result == null ? Optional.empty() : result;
 		} catch (RuntimeException e) {
+			if (DatabaseFailures.isConnectionFailure(e)) {
+				throw e;
+			}
 			return Optional.empty();
 		}
 	}

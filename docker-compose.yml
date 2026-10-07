@@ -1,0 +1,68 @@
+name: kodicia-billing
+
+# Run with the variables from your own .env (Compose reads it automatically for ${VAR} interpolation only;
+# it is NOT passed wholesale to the containers). See odd/HANDOFF.md for the safe --env-file usage.
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: kodicia-billing-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USERNAME:?DB_USERNAME is required}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+      POSTGRES_DB: ${DB_NAME:-kodicia_billing}
+    ports:
+      # Loopback only. 5433 because 5432 and 5442 are used by other projects on this machine.
+      - "127.0.0.1:${DB_HOST_PORT:-5433}:5432"
+    volumes:
+      - kodicia-billing-pgdata:/var/lib/postgresql/data
+      # Startup folder: scripts run only when the volume is created for the first time.
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+    networks:
+      - kodicia-billing-net
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: kodicia-billing-app:local
+    container_name: kodicia-billing-app
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/${DB_NAME:-kodicia_billing}
+      DB_USERNAME: ${DB_USERNAME:?DB_USERNAME is required}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+      GATEWAY_CREDENTIALS_KEY: ${GATEWAY_CREDENTIALS_KEY:?GATEWAY_CREDENTIALS_KEY is required (base64 of 32 bytes)}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required (base64, at least 32 bytes)}
+      PLATFORM_ADMIN_EMAIL: ${PLATFORM_ADMIN_EMAIL:-}
+      PLATFORM_ADMIN_PASSWORD: ${PLATFORM_ADMIN_PASSWORD:-}
+      DOCS_ENABLED: ${DOCS_ENABLED:-false}
+    ports:
+      - "127.0.0.1:${APP_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8080/actuator/health/readiness | grep -q '\"status\":\"UP\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+    networks:
+      - kodicia-billing-net
+
+volumes:
+  kodicia-billing-pgdata:
+    name: kodicia-billing-pgdata
+
+networks:
+  kodicia-billing-net:
+    name: kodicia-billing-net
+    driver: bridge

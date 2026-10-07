@@ -1,5 +1,6 @@
 package com.kodicia.billing.transactions.service;
 
+import com.kodicia.billing.shared.DatabaseFailures;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -31,7 +32,13 @@ class IdempotencyCleanupScheduler {
 			}
 		}
 		catch (RuntimeException e) {
-			log.warn("Idempotency key cleanup failed: {}", e.getClass().getSimpleName());
+			// Never lets the scheduler thread die. An outage is one collapsed WARN per interval, no stack trace.
+			if (DatabaseFailures.isConnectionFailure(e)) {
+				DatabaseFailures.report("idempotency cleanup", e);
+			}
+			else {
+				log.warn("Idempotency key cleanup failed: {}", e.getClass().getSimpleName());
+			}
 		}
 	}
 }

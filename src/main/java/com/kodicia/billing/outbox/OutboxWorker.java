@@ -1,5 +1,6 @@
 package com.kodicia.billing.outbox;
 
+import com.kodicia.billing.shared.DatabaseFailures;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -60,6 +61,10 @@ public class OutboxWorker {
 		}
 		catch (RuntimeException e) {
 			// Settling failed: the job stays PROCESSING and the stale-lock recovery will pick it up again.
+			if (DatabaseFailures.isConnectionFailure(e)) {
+				DatabaseFailures.report("outbox settle", e);
+				return;
+			}
 			log.warn("Could not settle outbox job {} ({}): {}", job.getId(), job.getType(), e.getClass().getSimpleName());
 		}
 	}

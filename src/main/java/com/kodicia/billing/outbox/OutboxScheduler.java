@@ -1,5 +1,6 @@
 package com.kodicia.billing.outbox;
 
+import com.kodicia.billing.shared.DatabaseFailures;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -25,7 +26,13 @@ public class OutboxScheduler {
 			worker.runOnce();
 		}
 		catch (RuntimeException e) {
-			log.warn("Outbox poll failed: {}", e.getClass().getSimpleName());
+			// Never lets the scheduler thread die. An outage is one collapsed WARN per interval, no stack trace.
+			if (DatabaseFailures.isConnectionFailure(e)) {
+				DatabaseFailures.report("outbox poll", e);
+			}
+			else {
+				log.warn("Outbox poll failed: {}", e.getClass().getSimpleName());
+			}
 		}
 	}
 }

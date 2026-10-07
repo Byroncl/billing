@@ -8,13 +8,13 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 
 /** Writes RFC 7807 bodies from filters (same fields as the ProblemDetail the advice produces). */
-final class ProblemResponses {
+public final class ProblemResponses {
 
 	private ProblemResponses() {
 	}
 
 	/** {@code detail} must be a fixed message: never include user input or secrets. */
-	static void write(HttpServletRequest request, HttpServletResponse response, HttpStatus status, String detail)
+	public static void write(HttpServletRequest request, HttpServletResponse response, HttpStatus status, String detail)
 			throws IOException {
 		String body = "{\"type\":\"about:blank\",\"title\":\"" + status.getReasonPhrase() + "\",\"status\":"
 				+ status.value() + ",\"detail\":\"" + escape(detail) + "\",\"instance\":\""
