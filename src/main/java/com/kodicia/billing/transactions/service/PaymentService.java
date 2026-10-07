@@ -9,6 +9,7 @@ import com.kodicia.billing.transactions.adapter.PaymentGatewayAdapter;
 import com.kodicia.billing.transactions.adapter.PaymentGatewayRegistry;
 import com.kodicia.billing.transactions.domain.CheckoutSession;
 import com.kodicia.billing.transactions.domain.CheckoutSessionGoneException;
+import com.kodicia.billing.transactions.domain.DeadlineOutcome;
 import com.kodicia.billing.transactions.domain.EventType;
 import com.kodicia.billing.transactions.domain.ReasonCode;
 import com.kodicia.billing.transactions.domain.Source;
@@ -204,13 +205,17 @@ public class PaymentService {
 	}
 
 	/**
-	 * Our own deadline passed without a payment: an in-flight transaction becomes EXPIRED (reason LINK_TTL_ELAPSED). The
-	 * VERIFY job's own deadline check uses source WORKER; the outbox deadline safety net uses SYSTEM.
+	 * Our own deadline passed without a payment: finalizes an in-flight transaction as {@link DeadlineOutcome#of}
+	 * decides, the one rule for every caller. A link that was created and went unpaid becomes EXPIRED (reason
+	 * LINK_TTL_ELAPSED); a link that was never created becomes FAILED (event LINK_FAILED, reason LINK_CREATION_FAILED). The
+	 * VERIFY job's own deadline check uses source WORKER; the outbox deadline safety net uses SYSTEM. The name is kept for the
+	 * common case; a no-op (already final) writes nothing.
 	 */
 	@Transactional
 	public boolean expireIfInFlight(Long transactionId, Source source) {
 		Transaction transaction = transactions.findById(transactionId).orElseThrow(TransactionNotFoundException::new);
-		return recorder.transition(transaction, EventType.EXPIRED, ReasonCode.LINK_TTL_ELAPSED, source, null, null);
+		DeadlineOutcome outcome = DeadlineOutcome.of(transaction);
+		return recorder.transition(transaction, outcome.eventType(), outcome.reasonCode(), source, null, null);
 	}
 
 	/**

@@ -195,7 +195,7 @@ public class TransactionHistoryTest extends TransactionsTestSupport {
 	}
 
 	@Test
-	void expiringFromPendingOrAwaitingPaymentWritesOneExpiredEventWithTheGivenSource() {
+	void atTheDeadlineAPendingTransactionFailsAndAnAwaitingPaymentOneExpiresEachWithOneEventAndTheGivenSource() {
 		Merchant m = merchantWithAdapter();
 		Transaction fromPending = pending(m);
 		Transaction fromAwaiting = seeded(m, TransactionStatus.AWAITING_PAYMENT);
@@ -205,7 +205,7 @@ public class TransactionHistoryTest extends TransactionsTestSupport {
 		assertThat(payments.expireIfInFlight(fromAwaiting.getId(), Source.SYSTEM)).isFalse();
 
 		assertThat(timeline(fromPending)).singleElement().satisfies(e -> assertEvent(e, TransactionStatus.PENDING,
-				TransactionStatus.EXPIRED, EventType.EXPIRED, ReasonCode.LINK_TTL_ELAPSED, Source.WORKER, null));
+				TransactionStatus.FAILED, EventType.LINK_FAILED, ReasonCode.LINK_CREATION_FAILED, Source.WORKER, null));
 		assertThat(timeline(fromAwaiting)).singleElement().satisfies(
 				e -> assertEvent(e, TransactionStatus.AWAITING_PAYMENT, TransactionStatus.EXPIRED, EventType.EXPIRED,
 						ReasonCode.LINK_TTL_ELAPSED, Source.SYSTEM, null));
@@ -245,10 +245,10 @@ public class TransactionHistoryTest extends TransactionsTestSupport {
 		assertThat(transactions.findById(t.getId()).orElseThrow().getStatus()).isEqualTo(TransactionStatus.QUEUED);
 		assertThat(timeline(t)).isEmpty();
 		assertThat(webhookJobs(t)).isZero();
-		// QUEUED may still fail or expire, and the history shows where it came from.
+		// QUEUED may still fail at the deadline (its link was never created), and the history shows where it came from.
 		assertThat(payments.expireIfInFlight(t.getId(), Source.SYSTEM)).isTrue();
 		assertThat(timeline(t)).singleElement().satisfies(e -> assertEvent(e, TransactionStatus.QUEUED,
-				TransactionStatus.EXPIRED, EventType.EXPIRED, ReasonCode.LINK_TTL_ELAPSED, Source.SYSTEM, null));
+				TransactionStatus.FAILED, EventType.LINK_FAILED, ReasonCode.LINK_CREATION_FAILED, Source.SYSTEM, null));
 	}
 
 	@Test

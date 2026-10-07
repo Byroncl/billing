@@ -192,7 +192,7 @@ public class PayphoneHistoryFlowTest extends PayphoneTestSupport {
 	}
 
 	@Test
-	void aTransactionThatNeverGotItsLinkExpiresFromPendingAfterTheTtl() throws Exception {
+	void aTransactionThatNeverGotItsLinkFailsFromPendingAfterTheTtlWithLinkCreationFailed() throws Exception {
 		Merchant m = payphoneMerchant();
 		Seeded s = seedOpenSession(m, "10.05");
 		Transaction t = payments.open(s.session().getId()).transaction();
@@ -204,11 +204,38 @@ public class PayphoneHistoryFlowTest extends PayphoneTestSupport {
 
 		runVerify(t);
 
-		assertThat(statusOf(t)).isEqualTo("EXPIRED");
+		assertThat(statusOf(t)).isEqualTo("FAILED");
 		List<TransactionEvent> timeline = timeline(t);
-		assertThat(types(timeline)).containsExactly(EventType.CREATED, EventType.EXPIRED);
-		assertEvent(timeline.get(1), TransactionStatus.PENDING, TransactionStatus.EXPIRED, EventType.EXPIRED,
-				ReasonCode.LINK_TTL_ELAPSED, Source.WORKER, null);
+		assertThat(types(timeline)).containsExactly(EventType.CREATED, EventType.LINK_FAILED);
+		assertEvent(timeline.get(1), TransactionStatus.PENDING, TransactionStatus.FAILED, EventType.LINK_FAILED,
+				ReasonCode.LINK_CREATION_FAILED, Source.WORKER, null);
+		assertThat(jobCount("WEBHOOK", t.getId())).isEqualTo(1);
+		assertThat(webhookType(t)).isEqualTo("transaction.failed");
+		// A second pass finds it settled: still one event more than creation and one webhook.
+		runVerify(t);
+		assertThat(timeline(t)).hasSize(2);
+		assertThat(jobCount("WEBHOOK", t.getId())).isEqualTo(1);
+	}
+
+	@Test
+	void theOutboxDeadlineSafetyNetFailsAPendingTransactionThatNeverGotItsLinkFromTheSystem() throws Exception {
+		Merchant m = payphoneMerchant();
+		Seeded s = seedOpenSession(m, "10.05");
+		Transaction t = payments.open(s.session().getId()).transaction();
+		entityManager.flush();
+		PAYPHONE.sale = r -> Reply.status(404);
+		jdbc.update("update outbox_jobs set deadline_at = ? where type = 'VERIFY' and aggregate_id = ?",
+				Timestamp.from(Instant.now().minusSeconds(1)), t.getId());
+		entityManager.clear();
+
+		runVerify(t);
+
+		assertThat(statusOf(t)).isEqualTo("FAILED");
+		List<TransactionEvent> timeline = timeline(t);
+		assertThat(types(timeline)).containsExactly(EventType.CREATED, EventType.LINK_FAILED);
+		assertEvent(timeline.get(1), TransactionStatus.PENDING, TransactionStatus.FAILED, EventType.LINK_FAILED,
+				ReasonCode.LINK_CREATION_FAILED, Source.SYSTEM, null);
+		assertThat(webhookType(t)).isEqualTo("transaction.failed");
 		assertThat(jobCount("WEBHOOK", t.getId())).isEqualTo(1);
 	}
 

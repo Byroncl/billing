@@ -81,7 +81,7 @@ class OpenApiConfig {
 						+ "to create the payment link), `AWAITING_PAYMENT` (payment link ready, waiting for the customer: it does not mean "
 						+ "the customer is paying) and the final statuses `APPROVED`, `DECLINED` (rejected by the bank or gateway), "
 						+ "`CANCELED` (canceled by the customer or the provider), `EXPIRED` (the payment link expired unpaid) and `FAILED` "
-						+ "(technical error). `PENDING`, `QUEUED` and `AWAITING_PAYMENT` are in-flight: they count against the monthly "
+						+ "(technical error, including a payment link that could not be created or was never created before its deadline). `PENDING`, `QUEUED` and `AWAITING_PAYMENT` are in-flight: they count against the monthly "
 						+ "limits together with `APPROVED`, while a canceled, expired, declined or failed payment frees its quota. A final "
 						+ "status never changes. In the reports `pending` is every in-flight status, `canceled` and `expired` have their own "
 						+ "buckets and the `approvalRate` is approved / (approved + declined + failed). Some providers cannot tell a "

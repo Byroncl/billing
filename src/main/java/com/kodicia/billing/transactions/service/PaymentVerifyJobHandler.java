@@ -22,8 +22,9 @@ import org.springframework.stereotype.Component;
 /**
  * Learns the outcome of a link-based payment by querying the gateway (the payment page does not call back). Runs
  * outside any database transaction. While the customer has not paid it keeps waiting with its own schedule (5 s, 5 s,
- * 10 s, 10 s, 15 s, 15 s, then every 30 s) until the link expiry plus a 2-minute grace, then finalizes the in-flight transaction as
- * EXPIRED (reason LINK_TTL_ELAPSED). Errors calling the gateway are transient retries with fixed reasons and never finalize anything.
+ * 10 s, 10 s, 15 s, 15 s, then every 30 s) until the link expiry plus a 2-minute grace, then finalizes the in-flight transaction through
+ * {@link PaymentService#expireIfInFlight}: EXPIRED (reason LINK_TTL_ELAPSED) when its link was created and went unpaid, FAILED (reason
+ * LINK_CREATION_FAILED) when the link was never created. Errors calling the gateway are transient retries with fixed reasons and never finalize anything.
  */
 @Component
 public class PaymentVerifyJobHandler implements OutboxJobHandler {
@@ -108,7 +109,7 @@ public class PaymentVerifyJobHandler implements OutboxJobHandler {
 		return expiry.plus(GRACE);
 	}
 
-	/** The outbox deadline passed: the transaction, if still in flight, becomes EXPIRED (source SYSTEM). */
+	/** The outbox deadline passed: the transaction, if still in flight, is finalized by the same shared deadline rule as the handler (source SYSTEM). */
 	@Override
 	public void onExhausted(OutboxJob job) {
 		try {

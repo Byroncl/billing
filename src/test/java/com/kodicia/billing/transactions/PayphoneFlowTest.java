@@ -327,7 +327,7 @@ public class PayphoneFlowTest extends PayphoneTestSupport {
 		jdbc.update("update transactions set created_at = ? where id = ?",
 				Timestamp.from(Instant.now().minus(Duration.ofHours(1)).minusSeconds(130)), t.getId());
 		runVerify(t);
-		assertThat(statusOf(t)).isEqualTo("EXPIRED");
+		assertThat(statusOf(t)).isEqualTo("FAILED");
 		assertThat(jobCount("WEBHOOK", t.getId())).isEqualTo(1);
 	}
 

@@ -4,7 +4,7 @@ package com.kodicia.billing.transactions.domain;
  * What happened in one history event. Each type leads to exactly ONE status ({@link #toStatus()}), so the status a
  * transition produces and the event that records it can never disagree: the recorder derives the target status from the
  * type. {@link #LINK_FAILED} and {@link #FAILED} both lead to FAILED: the first is a payment link that could not be created,
- * the second any other technical failure.
+ * the second any other technical failure. A deadline hit on a link that was never created is a {@link #LINK_FAILED}.
  */
 public enum EventType {
 

@@ -14,9 +14,9 @@ public enum ReasonCode {
 	PROVIDER_CANCELED,
 	/** The provider reported a technical failure for the payment. */
 	PROVIDER_FAILED,
-	/** Our own deadline (link validity plus grace) passed without a payment. */
+	/** Our own deadline (link validity plus grace) passed without a payment, for a payment link that WAS created. */
 	LINK_TTL_ELAPSED,
-	/** The payment link could not be created. */
+	/** The payment link could not be created, or was never created before our own deadline passed. */
 	LINK_CREATION_FAILED,
 	/** The charge attempts ran out. */
 	ATTEMPTS_EXHAUSTED,
