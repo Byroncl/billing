@@ -2,6 +2,7 @@ package com.kodicia.billing.transactions.service;
 
 import com.kodicia.billing.gateways.domain.TenantGateway;
 import com.kodicia.billing.gateways.service.CredentialsCipher;
+import com.kodicia.billing.observability.KodiciaMetrics;
 import com.kodicia.billing.transactions.domain.CheckoutSession;
 import com.kodicia.billing.transactions.domain.CheckoutSessionNotFoundException;
 import com.kodicia.billing.transactions.domain.IdempotencyKey;
@@ -78,6 +79,7 @@ public class IdempotentCheckoutSessions {
 						requestHash.getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
 					throw new IdempotencyKeyReusedException();
 				}
+				KodiciaMetrics.idempotencyReplay();
 				return new Result(replay(record), true);
 			}
 			// Expired but not yet cleaned: treated as absent, its row is replaced.

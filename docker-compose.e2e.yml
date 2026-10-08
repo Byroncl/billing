@@ -81,10 +81,13 @@ services:
       # Only so the admin API shows the notification URL (scenario 7 learns the endpoint key from it). https is mandatory;
       # the host is a reserved .invalid name and is never called: the scenario posts to 127.0.0.1 with the same path.
       KODICIA_PUBLIC_BASE_URL: https://e2e.invalid
+      # Observability (T39a): actuator on 8081 inside the container only (not published); JSON logs.
+      KODICIA_MANAGEMENT_ADDRESS: 0.0.0.0
+      KODICIA_LOG_FORMAT: json
     ports:
       - "127.0.0.1:8082:8080"
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8080/actuator/health/readiness | grep -q '\"status\":\"UP\"'"]
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8081/actuator/health/readiness | grep -q '\"status\":\"UP\"'"]
       interval: 5s
       timeout: 5s
       retries: 30

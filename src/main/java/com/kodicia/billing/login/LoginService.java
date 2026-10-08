@@ -1,7 +1,9 @@
 package com.kodicia.billing.login;
 
+import com.kodicia.billing.observability.KodiciaMetrics;
 import java.util.EnumMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import org.springframework.stereotype.Service;
@@ -24,8 +26,13 @@ public class LoginService {
 	public Optional<IssuedAccessToken> login(LoginKind kind, String email, String password) {
 		LoginAdapter adapter = adapters.get(kind);
 		if (adapter == null) {
+			KodiciaMetrics.loginFailure(kind.name().toLowerCase(Locale.ROOT));
 			return Optional.empty();
 		}
-		return adapter.authenticate(email, password).map(tokens::issue);
+		Optional<IssuedAccessToken> issued = adapter.authenticate(email, password).map(tokens::issue);
+		if (issued.isEmpty()) {
+			KodiciaMetrics.loginFailure(kind.name().toLowerCase(Locale.ROOT));
+		}
+		return issued;
 	}
 }

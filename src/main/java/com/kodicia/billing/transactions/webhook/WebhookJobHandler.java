@@ -5,6 +5,7 @@ import com.kodicia.billing.configurations.domain.TenantSettings;
 import com.kodicia.billing.configurations.repository.TenantSettingsRepository;
 import com.kodicia.billing.gateways.domain.TenantGateway;
 import com.kodicia.billing.gateways.service.CredentialsCipher;
+import com.kodicia.billing.observability.KodiciaMetrics;
 import com.kodicia.billing.outbox.JobOutcome;
 import com.kodicia.billing.outbox.OutboxJob;
 import com.kodicia.billing.outbox.OutboxJobHandler;
@@ -75,6 +76,29 @@ public class WebhookJobHandler implements OutboxJobHandler {
 
 	@Override
 	public JobOutcome handle(OutboxJob job) {
+		JobOutcome outcome = deliver(job);
+		KodiciaMetrics.webhookDelivery(metricResult(outcome));
+		return outcome;
+	}
+
+	/** The bounded metric label of an outcome (never the reason text of a tenant-facing failure). */
+	private static String metricResult(JobOutcome outcome) {
+		if (outcome.kind() == JobOutcome.Kind.DONE) {
+			return "ok";
+		}
+		String reason = outcome.reason();
+		if (outcome.kind() == JobOutcome.Kind.SKIPPED || reason == null) {
+			return "skipped";
+		}
+		return switch (reason) {
+			case "TIMEOUT" -> "timeout";
+			case "BLOCKED_ADDRESS" -> "blocked_address";
+			case "CONNECTION_ERROR", "SECRET_UNAVAILABLE" -> "connection_error";
+			default -> "http_error";
+		};
+	}
+
+	private JobOutcome deliver(OutboxJob job) {
 		Map<String, Object> payload = job.getPayload();
 		Object eventId = payload == null ? null : payload.get("eventId");
 		Object eventType = payload == null ? null : payload.get("type");

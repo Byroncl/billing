@@ -47,10 +47,14 @@ services:
       PLATFORM_ADMIN_EMAIL: ${PLATFORM_ADMIN_EMAIL:-}
       PLATFORM_ADMIN_PASSWORD: ${PLATFORM_ADMIN_PASSWORD:-}
       DOCS_ENABLED: ${DOCS_ENABLED:-false}
+      # Observability (T39a): the actuator listens on 8081 inside the container only (NOT published to the host); the
+      # observability overlay reaches it as app:8081 on the compose network. Logs are JSON, one object per line.
+      KODICIA_MANAGEMENT_ADDRESS: 0.0.0.0
+      KODICIA_LOG_FORMAT: json
     ports:
       - "127.0.0.1:${APP_PORT:-8080}:8080"
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8080/actuator/health/readiness | grep -q '\"status\":\"UP\"'"]
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8081/actuator/health/readiness | grep -q '\"status\":\"UP\"'"]
       interval: 10s
       timeout: 5s
       retries: 12
