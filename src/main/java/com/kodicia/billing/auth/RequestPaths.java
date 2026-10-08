@@ -5,8 +5,11 @@ import java.util.Locale;
 import org.springframework.util.StringUtils;
 import org.springframework.web.util.UriUtils;
 
-/** Fail-closed path matching so URL variants cannot bypass an authentication filter. */
-final class RequestPaths {
+/**
+ * Fail-closed path matching so URL variants cannot bypass an authentication filter. {@link #isUnder} and
+ * {@link #isUnderOrPrefixedBy} are public because the rate limiter classifies requests with exactly the same rules.
+ */
+public final class RequestPaths {
 
 	private RequestPaths() {
 	}
@@ -49,7 +52,7 @@ final class RequestPaths {
 	}
 
 	/** True when the request targets {@code prefix} or anything under it, after normalization. */
-	static boolean isUnder(HttpServletRequest request, String prefix) {
+	public static boolean isUnder(HttpServletRequest request, String prefix) {
 		String path = normalized(request);
 		if (path == null) {
 			return true; // malformed escape: treat as protected
@@ -63,7 +66,7 @@ final class RequestPaths {
 	 * that a container or handler mapping could still resolve to an admin endpoint escapes authentication. The price
 	 * is a 401 instead of a 404 for a few nonexistent look-alike paths, which is the safe side to err on.
 	 */
-	static boolean isUnderOrPrefixedBy(HttpServletRequest request, String prefix) {
+	public static boolean isUnderOrPrefixedBy(HttpServletRequest request, String prefix) {
 		String path = normalized(request);
 		return path == null || path.startsWith(prefix);
 	}

@@ -3,6 +3,7 @@
 // Prints PASS/FAIL per scenario, never a token, key or secret; exits non-zero when any scenario fails.
 // Run through dev-tools/e2e/run-e2e.sh (needs the stack up and seeded).
 import http from 'node:http';
+import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -175,9 +176,31 @@ const orderedIn = (list, ...names) => {
   return true;
 };
 
+// --- platform admin login -----------------------------------------------------------------------------------------
+const adminEnv = () => Object.fromEntries(readFileSync(ENV_FILE, 'utf8').split('\n').filter((l) => l.includes('=')).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
+
+const loginBody = (email, password) => JSON.stringify({ email, password });
+const loginRequest = (email, password) => rawRequest('POST', `${API}/api/v1/auth/platform/login`, { headers: { 'Content-Type': 'application/json' }, body: loginBody(email, password) });
+
+/**
+ * The harness admin's login. The per-IP login limiter (20 per minute) is shared by every login from this machine, and
+ * scenario 8 deliberately empties it, so a login that is answered 429 waits the Retry-After seconds (capped at 70 s) and
+ * retries ONCE. That makes an immediate second run of run-e2e.sh pass.
+ */
+async function adminLogin() {
+  const env = adminEnv();
+  let res = await loginRequest(env.PLATFORM_ADMIN_EMAIL, env.PLATFORM_ADMIN_PASSWORD);
+  if (res.status === 429) {
+    const wait = Math.min(70, Math.max(1, Number.parseInt(res.headers.get('retry-after') ?? '5', 10) || 5));
+    await sleep(wait * 1000);
+    res = await loginRequest(env.PLATFORM_ADMIN_EMAIL, env.PLATFORM_ADMIN_PASSWORD);
+  }
+  return res;
+}
+
 // --- scenarios ----------------------------------------------------------------------------------------------------
 const scenarios = [];
-const scenario = (name, fn, extra = false) => scenarios.push({ name, fn, extra });
+const scenario = (name, fn, extra = false, limitMs = SCENARIO_LIMIT_MS) => scenarios.push({ name, fn, extra, limitMs });
 
 scenario('1 happy path: pay, link, approve, APPROVED, events, WEBHOOK job', async () => {
   await fake('POST', '/fake/reset');
@@ -311,8 +334,7 @@ scenario('6 CORS preflight', async () => {
 scenario('7 EXTRA notification hint: forged notification, hint event, APPROVED without result polling', async () => {
   await fake('POST', '/fake/reset');
   // Platform admin login with the throwaway e2e credentials (read from the generated, git-ignored env file).
-  const env = Object.fromEntries(readFileSync(ENV_FILE, 'utf8').split('\n').filter((l) => l.includes('=')).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
-  const login = await rawRequest('POST', `${API}/api/v1/auth/platform/login`, { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: env.PLATFORM_ADMIN_EMAIL, password: env.PLATFORM_ADMIN_PASSWORD }) });
+  const login = await adminLogin();
   check(login.status === 200, `admin login answered ${login.status}`);
   const bearer = { Authorization: `Bearer ${jsonOf(login).accessToken}`, Accept: 'application/json' };
   const tgs = await rawRequest('GET', `${API}/api/v1/tenants/${sess.tenantPublicId}/gateways`, { headers: bearer });
@@ -354,6 +376,55 @@ scenario('7 EXTRA notification hint: forged notification, hint event, APPROVED w
   return `notification answered 000, unknown key 666; APPROVED ${(elapsed / 1000).toFixed(1)} s after it with no /result polling; timeline ${types.join(' > ')}`;
 }, true);
 
+scenario('8 EXTRA login lockout of one (account, address) pair and a real 429 from the per-IP login limiter', async () => {
+  // A dedicated throwaway platform user, so the harness admin is NEVER locked: the lockout is per (email, address) pair.
+  const login = await adminLogin();
+  check(login.status === 200, `admin login answered ${login.status}`);
+  const bearer = { Authorization: `Bearer ${jsonOf(login).accessToken}`, Accept: 'application/json', 'Content-Type': 'application/json' };
+  const email = `lock-test-${Date.now().toString(36)}@e2e.test`;
+  const password = randomBytes(24).toString('base64url'); // never printed
+  const created = await rawRequest('POST', `${API}/api/v1/platform-users`, { headers: bearer, body: JSON.stringify({ email, password, firstName: 'Lock', lastName: 'Test' }) });
+  check(created.status === 201, `creating the throwaway user answered ${created.status}`);
+  const userId = jsonOf(created)?.publicId;
+  const attempt = (pw) => loginRequest(email, pw);
+  // Everything an observer sees of an answer (the Date header is the only one allowed to differ).
+  const shape = (res) => JSON.stringify({ status: res.status, body: res.text, headers: Object.entries(res.raw).filter(([k]) => k !== 'date').sort(([a], [b]) => a.localeCompare(b)) });
+  try {
+    // (a) five wrong passwords: the same generic 401 each time (the fifth is itself an ordinary 401 and starts the lock).
+    const wrong = [];
+    for (let i = 0; i < 5; i++) wrong.push(await attempt(`wrong-${i}-${randomBytes(6).toString('hex')}`));
+    check(wrong.every((r) => r.status === 401), `the wrong passwords answered ${wrong.map((r) => r.status).join(',')}`);
+    check(new Set(wrong.map((r) => r.text)).size === 1, 'the five 401 bodies differ');
+    check(new Set(wrong.map(shape)).size === 1, 'the five 401 answers differ in their headers');
+    // (b) the correct password now: still the same generic 401, byte for byte like a bad credential.
+    const locked = await attempt(password);
+    check(locked.status === 401, `the correct password during the lock answered ${locked.status} (it must stay 401)`);
+    check(shape(locked) === shape(wrong[0]), 'the locked answer differs from a normal bad-credential 401');
+    check(!/lock|block|too many/i.test(locked.text), 'the locked answer reveals the lock');
+    // (c) keep sending logins until the per-IP login limiter answers 429 (20 per minute, shared by every login from here).
+    let limited = null;
+    let sent = 6;
+    while (limited === null && sent < 45) {
+      const r = await attempt(`wrong-more-${randomBytes(6).toString('hex')}`);
+      sent += 1;
+      check(r.status === 401 || r.status === 429, `a login answered ${r.status}`);
+      if (r.status === 429) limited = r;
+    }
+    check(limited !== null, `no 429 after ${sent} login attempts in a minute`);
+    check(/^application\/problem\+json/.test(limited.headers.get('content-type') ?? ''), `the 429 content type is ${limited.headers.get('content-type')}`);
+    const problem = jsonOf(limited);
+    check(problem && problem.status === 429 && problem.detail === 'Too many requests. Please retry later.', 'the 429 detail is not the fixed sentence');
+    const retryAfter = limited.headers.get('retry-after');
+    check(/^\d+$/.test(retryAfter ?? '') && Number(retryAfter) >= 1, `Retry-After is ${retryAfter}`);
+    check(!limited.text.includes(email) && !/\b\d{1,3}(\.\d{1,3}){3}\b/.test(limited.text), 'the 429 body carries the email or an address');
+    // The harness admin was never locked: its pair is (admin, this address) and it only ever succeeded.
+    return `5 wrong logins: identical 401; correct password while locked: same 401 byte for byte; 429 after ${sent} attempts in this minute (problem+json, fixed detail, Retry-After ${retryAfter}, no email or address in the body); the admin pair is untouched`;
+  } finally {
+    // Hygiene only (the e2e database is wiped by down.sh anyway): the throwaway user can no longer log in.
+    if (userId) await rawRequest('POST', `${API}/api/v1/platform-users/${userId}/deactivate`, { headers: bearer }).catch(() => {});
+  }
+}, true, 150_000);
+
 // --- runner -------------------------------------------------------------------------------------------------------
 let failed = 0;
 const started = Date.now();
@@ -363,7 +434,7 @@ for (const sc of scenarios) {
   try {
     const note = await Promise.race([
       sc.fn(),
-      new Promise((_, rej) => { timer = setTimeout(() => rej(new Error(`scenario exceeded ${SCENARIO_LIMIT_MS / 1000} s`)), SCENARIO_LIMIT_MS); }),
+      new Promise((_, rej) => { timer = setTimeout(() => rej(new Error(`scenario exceeded ${sc.limitMs / 1000} s`)), sc.limitMs); }),
     ]);
     console.log(`PASS ${sc.name} (${((Date.now() - t) / 1000).toFixed(1)} s)`);
     if (note) console.log(`     ${note}`);

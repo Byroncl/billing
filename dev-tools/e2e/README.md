@@ -26,7 +26,7 @@ Container names: `kodicia-e2e-db`, `kodicia-e2e-app`, `kodicia-e2e-payphone-fake
 ```
 bash dev-tools/e2e/up.sh        # check ports, generate .env.e2e, build, start, wait until healthy
 bash dev-tools/e2e/seed.sh      # tenant, settings, API key, PAYPHONE gateway (fake credentials), .session.json
-bash dev-tools/e2e/run-e2e.sh   # 7 scenarios, PASS/FAIL per line, exit code 1 on any FAIL (about 45 s)
+bash dev-tools/e2e/run-e2e.sh   # 8 scenarios, PASS/FAIL per line, exit code 1 on any FAIL (about 1 min 15 s)
 bash dev-tools/e2e/demo.sh      # optional: serve the widget demo page and print api-base, public key and a fresh token
 bash dev-tools/e2e/down.sh      # stop the demo, remove containers, network, volume and generated files
 ```
@@ -83,6 +83,27 @@ header must be sent) and a stub window.
    later without anyone polling `/result`. The compose file sets `KODICIA_PUBLIC_BASE_URL=https://e2e.invalid` only so the
    admin view shows the notification URL (the host is never called, the driver posts to `127.0.0.1`).
 
+8. EXTRA, login lockout and a real 429 (T36b). Last on purpose: it empties the per-IP login limiter. It creates a dedicated
+   throwaway platform user through the admin API (`lock-test-<random>@e2e.test`, random strong password generated in the
+   driver and never printed), so the harness admin is never locked: the lockout is per (email, remote address) pair. It
+   checks that (a) five wrong-password logins answer the same generic 401 (identical bodies and headers); (b) the sixth,
+   with the CORRECT password, is still that same 401 byte for byte (the pair is locked, which is never revealed); (c)
+   further logins end in a real `429` from the per-IP login limiter (20 per minute) with `application/problem+json`, the
+   fixed detail "Too many requests. Please retry later.", a numeric `Retry-After` of at least 1 and no email or address in the
+   body. The lock lives in the `login_attempts` table of the throwaway database, which `down.sh` wipes with the volume
+   (rows would expire by themselves anyway); the throwaway user is deactivated at the end.
+
+   Re-running `run-e2e.sh` right after a run: the per-IP login budget (20 per minute, shared by every login from this
+   machine because the application sees one address) may still be empty, so the driver's own admin login (scenarios 7 and 8)
+   waits the `Retry-After` seconds of a `429` (capped at 70 s) and retries ONCE. Scenario 8 has a longer time limit for that.
+
+### E2E rate limits (T36a/T36b) in the stack
+
+The e2e application runs with the limiter ON and its DEFAULT limits (nothing is relaxed in `docker-compose.e2e.yml`, see the
+tuning section), so the scenarios also prove that a normal flow (the burst of five pays of scenario 4 and its polling, the
+repeated admin logins) is not limited by the defaults. The application sees every request from the Docker bridge address
+(one address for the whole harness), which is the worst case for the per-IP buckets.
+
 ### E2E tuning (in `docker-compose.e2e.yml`)
 
 `KODICIA_GATEWAYS_PAYPHONE_LINKS_PER_MINUTE=12` (one link slot every 5 s, so a burst queues visibly and drains in about 25 s),
@@ -113,10 +134,10 @@ or any body.
 For YOU, with your own credentials. Nothing in this harness ever runs it.
 
 1. Rebuild and restart your own stack to the CURRENT code first (`docker compose up -d --build`, your `kodicia-billing`
-   project). Flyway will apply migrations V14 to V21 to your database: V14 admin report indexes, V15 public key of the API keys,
+   project). Flyway will apply migrations V14 to V22 to your database: V14 admin report indexes, V15 public key of the API keys,
    V16 Payphone link columns (short client reference, payment link), V17 idempotency scoped per API key, V18 transaction
    statuses and the events table, V19 gateway capabilities, V20 link queue and status budget state, V21 gateway notification
-   key. Back up the database first if it holds data you care about. `kodicia.public-base-url` is NOT needed for this test; the
+   key, V22 login attempts (the durable login lockout). Back up the database first if it holds data you care about. `kodicia.public-base-url` is NOT needed for this test; the
    real notification URL (register it in the Payphone portal) is a separate optional step described in `odd/HANDOFF.md`
    ("Payphone external notification (T29)").
 2. Make sure a platform admin exists (the `PLATFORM_ADMIN_EMAIL` / `PLATFORM_ADMIN_PASSWORD` bootstrap, see `odd/HANDOFF.md`).

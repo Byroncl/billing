@@ -27,7 +27,7 @@ public class PlatformUserLoginAdapter implements LoginAdapter {
 	}
 
 	@Override
-	public Optional<AuthenticatedPrincipal> authenticate(String email, String password) {
+	public Optional<AuthenticatedPrincipal> authenticate(String email, String password, boolean recordLogin) {
 		String normalized = PlatformUserService.normalizeEmail(email);
 		Optional<PlatformUser> found = normalized == null || normalized.isEmpty() ? Optional.empty()
 				: users.findByEmail(normalized);
@@ -40,7 +40,9 @@ public class PlatformUserLoginAdapter implements LoginAdapter {
 		if (!user.isActive() || user.isBlocked()) {
 			return Optional.empty();
 		}
-		users.recordLogin(user.getId(), clock.instant());
+		if (recordLogin) {
+			users.recordLogin(user.getId(), clock.instant());
+		}
 		return Optional.of(new AuthenticatedPrincipal(LoginKind.PLATFORM, user.getPublicId(), null));
 	}
 }
