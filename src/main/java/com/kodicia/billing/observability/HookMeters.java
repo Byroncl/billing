@@ -19,6 +19,8 @@ public class HookMeters implements MeterBinder {
 	static final List<String> WEBHOOK_RESULTS = List.of("ok", "http_error", "timeout", "blocked_address",
 			"connection_error", "skipped");
 	static final List<String> LOGIN_KINDS = List.of("platform", "tenant");
+	/** The names of {@code AdminAction} (a test keeps the two in step). */
+	static final List<String> ADMIN_ACTIONS = List.of("OUTBOX_RETRY", "OUTBOX_CANCEL", "WEBHOOK_REDELIVER");
 
 	@Override
 	public void bindTo(MeterRegistry registry) {
@@ -35,6 +37,10 @@ public class HookMeters implements MeterBinder {
 		for (String kind : LOGIN_KINDS) {
 			KodiciaMetrics.counter(registry, KodiciaMetrics.LOGIN_FAILURES, "kind", kind);
 		}
+		for (String action : ADMIN_ACTIONS) {
+			KodiciaMetrics.counter(registry, KodiciaMetrics.ADMIN_ACTIONS, "action", action);
+		}
 		KodiciaMetrics.counter(registry, KodiciaMetrics.IDEMPOTENCY_REPLAYS);
+		KodiciaMetrics.counter(registry, KodiciaMetrics.WEBHOOK_REDELIVERIES);
 	}
 }

@@ -14,7 +14,9 @@ public enum ApiKeyScope {
 	TRANSACTIONS_CREATE("transactions:create"),
 	TRANSACTIONS_READ("transactions:read"),
 	CONFIGURATIONS_READ("configurations:read"),
-	CONFIGURATIONS_WRITE("configurations:write");
+	CONFIGURATIONS_WRITE("configurations:write"),
+	/** Ask for the webhook of one of the tenant's final transactions to be delivered again (T38b). Never granted to older keys. */
+	WEBHOOKS_WRITE("webhooks:write");
 
 	private final String value;
 

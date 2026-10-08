@@ -23,6 +23,8 @@ import com.kodicia.billing.transactions.webhook.WebhookSendResult;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -260,6 +262,115 @@ public class WebhookCommittedFlowTest extends TransactionsTestSupport {
 		worker.runOnce();
 		assertThat(jobs.findByTypeAndAggregateId("WEBHOOK", legacy.getId())).isEmpty();
 		assertThat(sender.requests).isEmpty();
+	}
+
+	// ---------------- the delivery log ----------------
+
+	private List<Map<String, Object>> deliveries() {
+		return jdbc.queryForList("select * from webhook_deliveries order by id");
+	}
+
+	/** Every row of every table, as text, except the tables that legitimately hold what the tenant configured. */
+	private String dumpOf(Set<String> skip) {
+		StringBuilder all = new StringBuilder();
+		for (String table : jdbc.queryForList("select table_name from information_schema.tables "
+				+ "where upper(table_schema) = 'PUBLIC' and table_type = 'BASE TABLE'", String.class)) {
+			if (skip.contains(table.toLowerCase())) {
+				continue;
+			}
+			jdbc.queryForList("select * from " + table).forEach(row -> all.append(table).append(row).append("\n"));
+		}
+		return all.toString();
+	}
+
+	@Test
+	void everyAttemptWritesExactlyOneDeliveryRowWithOnlyTheAllowedColumns() throws Exception {
+		Transaction t = payAndReload();
+		worker.runOnce();
+		assertThat(deliveries()).as("the charge run delivers nothing").isEmpty();
+		sender.behaviour = r -> WebhookSendResult.response(503);
+		worker.runOnce();
+		makeDueNow(job("WEBHOOK", t));
+		sender.behaviour = r -> WebhookSendResult.response(200);
+		worker.runOnce();
+
+		String eventId = String.valueOf(job("WEBHOOK", t).getPayload().get("eventId"));
+		List<Map<String, Object>> rows = deliveries();
+		assertThat(rows).hasSize(2);
+		assertThat(rows).extracting(r -> String.valueOf(r.get("event_id"))).containsOnly(eventId);
+		assertThat(rows).extracting(r -> ((Number) r.get("attempt_no")).intValue()).containsExactly(1, 2);
+		assertThat(rows).extracting(r -> r.get("outcome")).containsExactly("HTTP_ERROR", "OK");
+		assertThat(rows).extracting(r -> ((Number) r.get("http_status")).intValue()).containsExactly(503, 200);
+		assertThat(rows).extracting(r -> r.get("event_type")).containsOnly("transaction.approved");
+		assertThat(rows).extracting(r -> ((Number) r.get("transaction_id")).longValue()).containsOnly(t.getId());
+		assertThat(rows).allSatisfy(r -> {
+			assertThat(((Number) r.get("duration_ms")).intValue()).isGreaterThanOrEqualTo(0);
+			assertThat(r.get("occurred_at")).isNotNull();
+		});
+		assertThat(jdbc.queryForList("select column_name from information_schema.columns where table_name = 'webhook_deliveries'",
+				String.class).stream().map(String::toLowerCase)).containsExactlyInAnyOrder("id", "transaction_id",
+						"event_id", "event_type", "attempt_no", "outcome", "http_status", "duration_ms", "occurred_at");
+		assertThat(job("WEBHOOK", t).getStatus()).isEqualTo(OutboxStatus.DONE);
+	}
+
+	@Test
+	void everyOutcomeOfTheCommittedFlowIsLoggedAndNeverStoresWhatTheTenantConfiguredOrTheSignature() throws Exception {
+		Transaction t = payAndReload();
+		worker.runOnce();
+		sender.behaviour = r -> WebhookSendResult.timeout();
+		worker.runOnce();
+		makeDueNow(job("WEBHOOK", t));
+		sender.behaviour = r -> {
+			throw new IllegalStateException("kaboom " + SECRET + " " + URL);
+		};
+		worker.runOnce();
+		makeDueNow(job("WEBHOOK", t));
+		resolver.behaviour = host -> List.of(FakeWebhookInfra.ip("169.254.169.254"));
+		worker.runOnce();
+
+		assertThat(deliveries()).extracting(r -> r.get("outcome")).containsExactly("TIMEOUT", "CONNECTION_ERROR",
+				"BLOCKED_ADDRESS");
+		String signature = sender.requests.get(0).headers().get("Kodicia-Signature");
+		String tables = dumpOf(Set.of("tenant_settings", "flyway_schema_history"));
+		assertThat(tables).doesNotContain(SECRET).doesNotContain("private-token-xyz").doesNotContain("hooks.example.com")
+				.doesNotContain(URL).doesNotContain(signature).doesNotContain("Kodicia-Signature").doesNotContain("v1=")
+				.doesNotContain("kaboom");
+		assertThat(allLogs()).doesNotContain(SECRET).doesNotContain("private-token-xyz").doesNotContain("hooks.example.com")
+				.doesNotContain(signature);
+	}
+
+	@Test
+	void aSkippedAttemptIsLoggedWithItsOutcome() throws Exception {
+		jdbc.update("update tenant_settings set webhook_url = null where tenant_id = ?", merchant.tenant().getId());
+		Transaction t = payAndReload();
+		worker.runOnce();
+		worker.runOnce();
+
+		assertThat(job("WEBHOOK", t).getStatus()).isEqualTo(OutboxStatus.SKIPPED);
+		assertThat(deliveries()).hasSize(1);
+		assertThat(deliveries().get(0)).containsEntry("outcome", "SKIPPED_NO_URL").containsEntry("http_status", null);
+	}
+
+	@Test
+	void aLogWriteThatFailsNeverFailsOrRetriesTheDelivery() throws Exception {
+		Transaction t = payAndReload();
+		worker.runOnce();
+		jdbc.execute("alter table webhook_deliveries add constraint ck_test_block_log check (1 = 0)");
+		try {
+			worker.runOnce();
+		}
+		finally {
+			jdbc.execute("alter table webhook_deliveries drop constraint ck_test_block_log");
+		}
+
+		OutboxJob done = job("WEBHOOK", t);
+		assertThat(done.getStatus()).isEqualTo(OutboxStatus.DONE);
+		assertThat(done.getAttempts()).as("not a failed attempt, nothing to retry").isZero();
+		assertThat(sender.requests).hasSize(1);
+		assertThat(deliveries()).isEmpty();
+		assertThat(allLogs()).contains("Could not record a webhook delivery attempt").doesNotContain(SECRET)
+				.doesNotContain("private-token-xyz").doesNotContain("hooks.example.com");
+		assertThat(worker.runOnce()).isZero();
 	}
 
 	@Test

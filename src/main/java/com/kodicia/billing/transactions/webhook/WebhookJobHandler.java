@@ -17,11 +17,13 @@ import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -44,6 +46,8 @@ public class WebhookJobHandler implements OutboxJobHandler {
 	public static final String TYPE = "WEBHOOK";
 
 	static final String USER_AGENT = "Kodicia-Webhooks/1";
+	/** Sent as {@code true} only when the delivery log already shows an attempt of the same event. */
+	public static final String REDELIVERY_HEADER = "Kodicia-Redelivery";
 	private static final int MAX_ADDRESSES_TRIED = 3;
 
 	private final TransactionRepository transactions;
@@ -54,11 +58,12 @@ public class WebhookJobHandler implements OutboxJobHandler {
 	private final WebhookSender sender;
 	private final WebhookProperties properties;
 	private final Clock clock;
+	private final WebhookDeliveryLog deliveryLog;
 	private final JsonMapper json = JsonMapper.builder().build();
 
 	public WebhookJobHandler(TransactionRepository transactions, TenantSettingsRepository settings,
 			GatewayResolver gateways, CredentialsCipher cipher, HostResolver resolver, WebhookSender sender,
-			WebhookProperties properties, Clock clock) {
+			WebhookProperties properties, Clock clock, WebhookDeliveryLog deliveryLog) {
 		this.transactions = transactions;
 		this.settings = settings;
 		this.gateways = gateways;
@@ -67,6 +72,7 @@ public class WebhookJobHandler implements OutboxJobHandler {
 		this.sender = sender;
 		this.properties = properties;
 		this.clock = clock;
+		this.deliveryLog = deliveryLog;
 	}
 
 	@Override
@@ -76,9 +82,44 @@ public class WebhookJobHandler implements OutboxJobHandler {
 
 	@Override
 	public JobOutcome handle(OutboxJob job) {
-		JobOutcome outcome = deliver(job);
-		KodiciaMetrics.webhookDelivery(metricResult(outcome));
-		return outcome;
+		long started = System.nanoTime();
+		Attempt attempt = deliver(job);
+		KodiciaMetrics.webhookDelivery(metricResult(attempt.job()));
+		record(job, attempt, started);
+		return attempt.job();
+	}
+
+	/**
+	 * What one attempt decided: the outcome for the outbox and what the delivery log records ({@code logged} null = nothing:
+	 * the job has no event to report, e.g. the transaction is not final).
+	 */
+	private record Attempt(JobOutcome job, DeliveryOutcome logged, Integer httpStatus) {
+
+		static Attempt unlogged(JobOutcome job) {
+			return new Attempt(job, null, null);
+		}
+
+		static Attempt of(JobOutcome job, DeliveryOutcome logged) {
+			return new Attempt(job, logged, null);
+		}
+	}
+
+	/** One log entry per attempt, in its own short transaction. Nothing that goes wrong here may reach the delivery. */
+	private void record(OutboxJob job, Attempt attempt, long startedNanos) {
+		if (attempt.logged() == null) {
+			return;
+		}
+		try {
+			Map<String, Object> payload = job.getPayload();
+			Integer status = attempt.httpStatus() != null && attempt.httpStatus() >= 100 && attempt.httpStatus() <= 599
+					? attempt.httpStatus() : null;
+			deliveryLog.record(new DeliveryAttempt(job.getAggregateId(), UUID.fromString((String) payload.get("eventId")),
+					(String) payload.get("type"), attempt.logged(), status,
+					Duration.ofNanos(System.nanoTime() - startedNanos).toMillis(), clock.instant()));
+		}
+		catch (RuntimeException e) {
+			// Deliberately nothing: a failure to log is not a failure of the delivery, and the message could hold a value.
+		}
 	}
 
 	/** The bounded metric label of an outcome (never the reason text of a tenant-facing failure). */
@@ -98,37 +139,39 @@ public class WebhookJobHandler implements OutboxJobHandler {
 		};
 	}
 
-	private JobOutcome deliver(OutboxJob job) {
+	private Attempt deliver(OutboxJob job) {
 		Map<String, Object> payload = job.getPayload();
 		Object eventId = payload == null ? null : payload.get("eventId");
 		Object eventType = payload == null ? null : payload.get("type");
 		Object createdAt = payload == null ? null : payload.get("createdAt");
 		if (!(eventId instanceof String) || !(createdAt instanceof String) || !(eventType instanceof String)
 				|| !WebhookEvent.TYPES.contains(eventType)) {
-			return JobOutcome.skipped();
+			return Attempt.unlogged(JobOutcome.skipped());
 		}
 		Transaction transaction = transactions.findById(job.getAggregateId()).orElse(null);
 		if (transaction == null || !transaction.getStatus().isFinal()) {
-			return JobOutcome.skipped();
+			return Attempt.unlogged(JobOutcome.skipped());
 		}
 		TenantSettings tenantSettings = settings.findByTenantId(transaction.getTenantId()).orElse(null);
-		if (tenantSettings == null || tenantSettings.getWebhookUrl() == null
-				|| !tenantSettings.isWebhookSecretConfigured()) {
-			return JobOutcome.skipped();
+		if (tenantSettings == null || tenantSettings.getWebhookUrl() == null) {
+			return Attempt.of(JobOutcome.skipped(), DeliveryOutcome.SKIPPED_NO_URL);
+		}
+		if (!tenantSettings.isWebhookSecretConfigured()) {
+			return Attempt.of(JobOutcome.skipped(), DeliveryOutcome.SKIPPED_NO_SECRET);
 		}
 		WebhookTarget target;
 		try {
 			target = WebhookTarget.parse(tenantSettings.getWebhookUrl());
 		}
 		catch (InvalidWebhookUrlException e) {
-			return JobOutcome.skipped();
+			return Attempt.of(JobOutcome.skipped(), DeliveryOutcome.SKIPPED_NO_URL);
 		}
 		String secret;
 		try {
 			secret = cipher.decrypt(tenantSettings.getWebhookSecretEncrypted());
 		}
 		catch (RuntimeException e) {
-			return JobOutcome.retry("SECRET_UNAVAILABLE");
+			return Attempt.of(JobOutcome.retry("SECRET_UNAVAILABLE"), DeliveryOutcome.SECRET_UNAVAILABLE);
 		}
 
 		List<InetAddress> addresses;
@@ -136,13 +179,13 @@ public class WebhookJobHandler implements OutboxJobHandler {
 			addresses = resolver.resolve(target.host());
 		}
 		catch (UnknownHostException | RuntimeException e) {
-			return JobOutcome.retry("CONNECTION_ERROR");
+			return Attempt.of(JobOutcome.retry("CONNECTION_ERROR"), DeliveryOutcome.CONNECTION_ERROR);
 		}
 		if (addresses == null || addresses.isEmpty()) {
-			return JobOutcome.retry("CONNECTION_ERROR");
+			return Attempt.of(JobOutcome.retry("CONNECTION_ERROR"), DeliveryOutcome.CONNECTION_ERROR);
 		}
 		if (!properties.allowPrivateAddresses() && AddressPolicy.anyBlocked(addresses)) {
-			return JobOutcome.retry("BLOCKED_ADDRESS");
+			return Attempt.of(JobOutcome.retry("BLOCKED_ADDRESS"), DeliveryOutcome.BLOCKED_ADDRESS);
 		}
 
 		byte[] body = body((String) eventId, (String) eventType, (String) createdAt, transaction);
@@ -151,6 +194,11 @@ public class WebhookJobHandler implements OutboxJobHandler {
 		headers.put("Content-Type", "application/json");
 		headers.put("User-Agent", USER_AGENT);
 		headers.put("Kodicia-Event-Id", (String) eventId);
+		if (previousAttemptLogged(transaction.getId())) {
+			// Not signed (the signature covers the body): a hint that the receiver may already have seen this event. It is
+			// also set on an automatic retry after a failed attempt, because the log shows that attempt.
+			headers.put(REDELIVERY_HEADER, "true");
+		}
 		headers.put("Kodicia-Signature", WebhookSigner.header(secret, timestamp, body));
 
 		WebhookSendResult result = WebhookSendResult.connectionError();
@@ -160,7 +208,17 @@ public class WebhookJobHandler implements OutboxJobHandler {
 				break;
 			}
 		}
-		return outcome(result);
+		return attempt(result);
+	}
+
+	/** Whether the delivery log already holds an attempt of this event. A log that cannot answer counts as "no". */
+	private boolean previousAttemptLogged(Long transactionId) {
+		try {
+			return deliveryLog.hasPreviousAttempt(transactionId);
+		}
+		catch (RuntimeException e) {
+			return false;
+		}
 	}
 
 	private WebhookSendResult send(WebhookRequest request) {
@@ -174,12 +232,13 @@ public class WebhookJobHandler implements OutboxJobHandler {
 		}
 	}
 
-	private static JobOutcome outcome(WebhookSendResult result) {
+	private static Attempt attempt(WebhookSendResult result) {
 		return switch (result.kind()) {
-			case TIMEOUT -> JobOutcome.retry("TIMEOUT");
-			case CONNECTION_ERROR -> JobOutcome.retry("CONNECTION_ERROR");
-			case RESPONSE -> result.status() >= 200 && result.status() <= 299 ? JobOutcome.done()
-					: JobOutcome.retry("HTTP_" + result.status());
+			case TIMEOUT -> Attempt.of(JobOutcome.retry("TIMEOUT"), DeliveryOutcome.TIMEOUT);
+			case CONNECTION_ERROR -> Attempt.of(JobOutcome.retry("CONNECTION_ERROR"), DeliveryOutcome.CONNECTION_ERROR);
+			case RESPONSE -> result.status() >= 200 && result.status() <= 299
+					? new Attempt(JobOutcome.done(), DeliveryOutcome.OK, result.status())
+					: new Attempt(JobOutcome.retry("HTTP_" + result.status()), DeliveryOutcome.HTTP_ERROR, result.status());
 		};
 	}
 

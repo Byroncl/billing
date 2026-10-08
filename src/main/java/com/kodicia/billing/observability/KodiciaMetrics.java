@@ -26,6 +26,8 @@ public final class KodiciaMetrics {
 	public static final String WEBHOOK_DELIVERIES = "kodicia.webhook.deliveries";
 	public static final String LOGIN_FAILURES = "kodicia.login.failures";
 	public static final String IDEMPOTENCY_REPLAYS = "kodicia.idempotency.replays";
+	public static final String ADMIN_ACTIONS = "kodicia.admin.actions";
+	public static final String WEBHOOK_REDELIVERIES = "kodicia.webhook.redeliveries";
 
 	private static final double[] PROVIDER_BUCKETS_SECONDS = { 0.1, 0.25, 0.5, 1, 2.5, 5, 10 };
 
@@ -45,6 +47,16 @@ public final class KodiciaMetrics {
 	/** One failed login: {@code kind} is the login kind (platform or tenant), never the e-mail. */
 	public static void loginFailure(String kind) {
 		Metrics.counter(LOGIN_FAILURES, "kind", kind).increment();
+	}
+
+	/** One staff action that took effect: {@code action} is the name of an {@code AdminAction} (a closed set), never a target or a user. */
+	public static void adminAction(String action) {
+		Metrics.counter(ADMIN_ACTIONS, "action", action).increment();
+	}
+
+	/** One webhook redelivery that was accepted (asked for by a merchant key or by staff). No labels: nothing identifies a caller. */
+	public static void webhookRedelivery() {
+		Metrics.counter(WEBHOOK_REDELIVERIES).increment();
 	}
 
 	/** One checkout-session creation answered from a stored Idempotency-Key. */

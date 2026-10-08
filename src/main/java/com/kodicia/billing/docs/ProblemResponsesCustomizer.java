@@ -70,6 +70,10 @@ class ProblemResponsesCustomizer implements OpenApiCustomizer {
 						codes.put("422", "A tenant limit was exceeded, or the same API key already used the "
 								+ "Idempotency-Key with a different request body.");
 					}
+					else if (path.endsWith("/webhooks/redeliver")) {
+						// Its own 409 comes from the controller; a redelivery has no tenant limit to exceed.
+						codes.put("409", "The transaction cannot have its webhook delivered again right now.");
+					}
 					else {
 						codes.put("409", "No active gateway available for the tenant.");
 						codes.put("422", "A tenant limit was exceeded.");

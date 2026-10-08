@@ -15,4 +15,10 @@ APP_HEALTH=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status
 HTTP_CODE=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 "$FAKE_BASE/fake/links" || echo 000)
 [[ $HTTP_CODE == 200 ]] || die "the fake Payphone is not answering (HTTP $HTTP_CODE at $FAKE_BASE)"
 
-exec node "$E2E_DIR/driver.mjs"
+# Scenarios 1 to 8 (node driver), then scenario 9 (bash and curl, T38b: support tools). Scenario 9 runs last because it needs
+# the platform login, which scenario 8 may have emptied (it waits for the limiter and retries once). Both always run; the exit
+# code is non-zero when either fails.
+status=0
+node "$E2E_DIR/driver.mjs" || status=1
+bash "$E2E_DIR/scenario9-support-tools.sh" || status=1
+exit $status

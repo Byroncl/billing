@@ -3,15 +3,18 @@
 
 E2E_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$E2E_DIR/../.." && pwd)"
-COMPOSE_FILE="$ROOT/docker-compose.e2e.yml"
-ENV_FILE="$E2E_DIR/.env.e2e"
+# The E2E_* overrides exist only so a scenario script can be pointed at another throwaway stack (own project name, compose file,
+# env file and ports); the defaults are the real harness.
+E2E_PROJECT="${E2E_PROJECT:-kodicia-e2e}"
+COMPOSE_FILE="${E2E_COMPOSE_FILE:-$ROOT/docker-compose.e2e.yml}"
+ENV_FILE="${E2E_ENV_FILE:-$E2E_DIR/.env.e2e}"
 SESSION_FILE="$E2E_DIR/.session.json"
 DEMO_PID_FILE="$E2E_DIR/.demo.pid"
 JSONX="$E2E_DIR/jsonx.mjs"
 
-APP_PORT=8082
+APP_PORT="${E2E_APP_PORT:-8082}"
 DB_PORT=5434
-FAKE_PORT=8090
+FAKE_PORT="${E2E_FAKE_PORT:-8090}"
 DEMO_PORT=8099
 API_BASE="${API_BASE:-http://127.0.0.1:$APP_PORT}"
 FAKE_BASE="http://127.0.0.1:$FAKE_PORT"
@@ -21,7 +24,7 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 
 # The ONLY way this project calls docker compose: own project name, explicit env file (so the repository's .env is never read).
 dc() {
-  docker compose -p kodicia-e2e -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@"
+  docker compose -p "$E2E_PROJECT" -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@"
 }
 
 # port_busy <port> : true when something listens on it (bash only, parses `ss -ltn`)

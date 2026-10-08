@@ -29,6 +29,8 @@ H. Docs: HANDOFF "Support playbook": symptoms and the exact calls to diagnose an
 ## Tasks
 - [x] T39d Follow-ups: fail-closed backups, readiness alert fix, rate-limit metrics and alerts
 - [ ] T38 Support tools: webhook delivery log, outbox admin ops, redelivery, audit trail, merchant and admin views, docs, tests, e2e scenario
+  - [x] T38a (not committed): delivery log (A), outbox ops (B), staff audit (E), docs, `kodicia_admin_actions_total`
+  - [x] T38b (not committed): redelivery (C), merchant views and `webhooks:write` (D), `kodicia_webhook_redeliveries_total` (F), e2e scenario (G), support playbook (H)
 (route: delegated writer session dev-k2, sequential writers; trigger: 2+ non-trivial files)
 
 ## Acceptance
@@ -50,6 +52,18 @@ T39d (dev-k2; not committed; suite results are in the orchestrator report):
 1. Backups fail closed: `ops/backup/backup.sh` refuses without openssl plus `BACKUP_PASSPHRASE` unless `BACKUP_ALLOW_UNENCRYPTED=true` (compose passes it). Real run in project `kodicia-obs`: default and passphrase-without-openssl both refuse (exit 1, volume empty); opt-in writes a dump with a loud warning and restore-verify prints PASS; dumps backdated 20 days survive a refused run-once run and 7 refused loop iterations (3 s interval, container kept running).
 2. `KodiciaReadinessDegraded` root cause: the timeout branch `increase(hikaricp_connections_timeout_total[2m]) > 0` stays true for 2 minutes after the LAST timeout and queued requests keep timing out for up to 30 s after the database returns, so the alert stayed firing about 2 to 2.5 min after recovery (measured: db started 16:30:30, still firing at 16:31:54, gone at 16:32:44). Fix: window 1 m and the timeout branch only counts while the pool has no idle connection. Re-run: firing during the outage, resolved within 15 to 30 s of the db start. promtool unit tests in `ops/observability/tests/kodicia-rules-test.yml` (RED against the old expression: still firing at 6m30s and 7m).
 3. `RateLimitMeters` (MeterBinder in `observability`, reads the live `RateLimitStats` bean through `FunctionCounter`, no hook or change in `ratelimit`): `kodicia_ratelimit_requests_total{bucket,result}` (11 buckets x allowed/limited, all from `RateLimitBuckets`) and `kodicia_login_lockouts_started_total`. Alerts `KodiciaRateLimitRejectionRatioHigh` and `KodiciaLoginLockoutSpike`; dashboard panels 18 to 20 (dashboard version 2). Tests: `RateLimitMetricsTest` (shared limiter context) and `MetricsFlowsTest` scan extended (RED: 5 failures before the binder).
+
+## T38a progress
+Migrations V24 (webhook_deliveries) and V25 (outbox_jobs.public_id, admin_audit_log). Code: `transactions/webhook` (delivery log, cleanup, handler logging), `outbox` (public id, `retryNow`, `cancelByStaff`), new `ops` package (queries, service, controllers, audit). Route: delegated writer, trigger: 2+ non-trivial files. Not committed; suite results are in the writer report. HANDOFF has a "Support tools (T38a)" note.
+
+## T38b progress (not committed)
+Route: one writer (dev-k2), trigger: 2+ non-trivial files. No migration. Real RED first: 85 tests run, 31 failed behaviorally (404s on the new endpoints, no header, no counter) before the implementation; green after.
+- Redelivery (C): `ops/WebhookRedeliveryService`, `OutboxJob.resetForRedelivery`, header `Kodicia-Redelivery` in `WebhookJobHandler` through `WebhookDeliveryLog.hasPreviousAttempt`. Limit 5 per 24 h counted from times kept in the job payload (the log cannot tell a retry from a redelivery, the audit never sees merchants; see HANDOFF), answered 409.
+- Views and actions (D): `MerchantWebhookController`, `AdminWebhookController`, scope `webhooks:write` in `ApiKeyScope`, docs tweak in `ProblemResponsesCustomizer`.
+- Hooks (F): counter `kodicia_webhook_redeliveries_total`; no new alert (`KodiciaOutboxDeadJobs` already covers dead WEBHOOK jobs).
+- E2E (G): `dev-tools/e2e/scenario9-support-tools.sh` (bash and curl), wired in `run-e2e.sh`; `lib.sh` honors `E2E_*` overrides.
+- Playbook (H): HANDOFF "Support tools (T38b) and support playbook".
+- Existing tests edited: `WebhookJobHandlerTest` (exact header set of a first delivery), `WebhooksApiDocsTest` (the redelivery paths legitimately contain `/webhooks/redeliver`), `MetricsFlowsTest` (new test and one more series in the scrape assertion).
 
 ## Next step
 Roles and permissions will replace the blanket platform-token access of these admin endpoints with named permissions (`ops:read`, `ops:write`).

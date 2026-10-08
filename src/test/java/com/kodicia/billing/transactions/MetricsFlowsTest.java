@@ -7,6 +7,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.kodicia.billing.apikeys.domain.ApiKeyScope;
 import com.kodicia.billing.login.LoginKind;
 import com.kodicia.billing.observability.BusinessGauges;
+import com.kodicia.billing.ops.AdminAction;
+import com.kodicia.billing.ops.AuditResult;
+import com.kodicia.billing.ops.OutboxOpsService;
 import com.kodicia.billing.outbox.JobOutcome;
 import com.kodicia.billing.outbox.OutboxJob;
 import com.kodicia.billing.outbox.OutboxService;
@@ -72,6 +75,12 @@ public class MetricsFlowsTest extends PayphoneTestSupport {
 	PlatformUserRepository platformUsers;
 	@Autowired
 	PasswordEncoder encoder;
+	@Autowired
+	OutboxOpsService opsService;
+	@Autowired
+	com.kodicia.billing.ops.WebhookRedeliveryService redelivery;
+	@Autowired
+	jakarta.persistence.EntityManager em;
 
 	private double counter(String name, String... tags) {
 		Counter c = prom.find(name).tags(tags).counter();
@@ -216,6 +225,63 @@ public class MetricsFlowsTest extends PayphoneTestSupport {
 	}
 
 	@Test
+	void adminActionsAreCountedByActionAndRefusedActionsAreNot() {
+		PlatformUser staff = platformUsers.saveAndFlush(PlatformUser.create("staff-" + UUID.randomUUID() + "@kodicia.com",
+				encoder.encode(SENTINEL_PASSWORD), "Sta", "Ff"));
+		for (AdminAction action : AdminAction.values()) {
+			assertThat(prom.find("kodicia.admin.actions").tag("action", action.name()).counter()).as(action.name())
+					.isNotNull();
+		}
+		Merchant m = merchantWithAdapter();
+		Transaction t = seedTransaction(m, "order-80", "1.00", TransactionStatus.FAILED, Instant.now());
+		OutboxJob job = outbox.enqueue("WEBHOOK", t.getId(), Map.of("x", 1));
+		double retries = counter("kodicia.admin.actions", "action", "OUTBOX_RETRY");
+		double cancels = counter("kodicia.admin.actions", "action", "OUTBOX_CANCEL");
+
+		assertThat(opsService.retry(job.getPublicId(), staff.getPublicId()).result()).isEqualTo(AuditResult.OK);
+		assertThat(opsService.cancel(job.getPublicId(), staff.getPublicId()).result()).isEqualTo(AuditResult.OK);
+		assertThat(opsService.cancel(job.getPublicId(), staff.getPublicId()).result())
+				.isEqualTo(AuditResult.STATE_NOT_ALLOWED);
+
+		assertThat(counter("kodicia.admin.actions", "action", "OUTBOX_RETRY")).isEqualTo(retries + 1);
+		assertThat(counter("kodicia.admin.actions", "action", "OUTBOX_CANCEL")).as("the refused cancel is not counted")
+				.isEqualTo(cancels + 1);
+	}
+
+	@Test
+	void webhookRedeliveriesArePreRegisteredAtZeroAndCountedOnlyWhenAccepted() {
+		assertThat(prom.find("kodicia.webhook.redeliveries").counter()).as("pre-registered at zero").isNotNull();
+		assertThat(prom.scrape()).contains("kodicia_webhook_redeliveries_total ");
+		PlatformUser staff = platformUsers.saveAndFlush(PlatformUser.create("staff-" + UUID.randomUUID() + "@kodicia.com",
+				encoder.encode(SENTINEL_PASSWORD), "Sta", "Ff"));
+		Merchant m = merchantWithAdapter();
+		Transaction done = seedTransaction(m, "order-90", "1.00", TransactionStatus.APPROVED, Instant.now());
+		OutboxJob job = outbox.enqueue("WEBHOOK", done.getId(), Map.of("eventId", UUID.randomUUID().toString(), "type",
+				"transaction.approved", "createdAt", Instant.now().toString()));
+		jdbc.update("update outbox_jobs set status = 'DONE' where id = ?", job.getId());
+		em.flush();
+		em.clear();
+		Transaction pending =seedTransaction(m, "order-91", "1.00", TransactionStatus.PENDING, Instant.now());
+		double before = counter("kodicia.webhook.redeliveries");
+		double actions = counter("kodicia.admin.actions", "action", "WEBHOOK_REDELIVER");
+
+		assertThat(redelivery.redeliverByStaff(staff.getPublicId(), pending.getPublicId()).result())
+				.isEqualTo(AuditResult.TRANSACTION_NOT_FINAL);
+		assertThat(counter("kodicia.webhook.redeliveries")).as("a refusal is not counted").isEqualTo(before);
+
+		assertThat(redelivery.redeliverByStaff(staff.getPublicId(), done.getPublicId()).result()).isEqualTo(AuditResult.OK);
+		assertThat(counter("kodicia.webhook.redeliveries")).isEqualTo(before + 1);
+		assertThat(counter("kodicia.admin.actions", "action", "WEBHOOK_REDELIVER")).isEqualTo(actions + 1);
+
+		jdbc.update("update outbox_jobs set status = 'DONE' where id = ?", job.getId());
+		em.clear();
+		assertThat(redelivery.redeliverForTenant(m.tenant().getId(), done.getPublicId()).result()).isEqualTo(AuditResult.OK);
+		assertThat(counter("kodicia.webhook.redeliveries")).as("merchant redeliveries count too").isEqualTo(before + 2);
+		assertThat(counter("kodicia.admin.actions", "action", "WEBHOOK_REDELIVER")).as("but they are not staff actions")
+				.isEqualTo(actions + 1);
+	}
+
+	@Test
 	void loginFailuresAreCountedByKindAndSuccessIsNot() throws Exception {
 		String email = "staff-" + UUID.randomUUID() + "@kodicia.com";
 		platformUsers.saveAndFlush(PlatformUser.create(email, encoder.encode(SENTINEL_PASSWORD), "Sta", "Ff"));
@@ -268,7 +334,8 @@ public class MetricsFlowsTest extends PayphoneTestSupport {
 		String scrape = prom.scrape();
 		assertThat(scrape).contains("kodicia_transactions{").contains("kodicia_provider_calls_seconds_count{")
 				.contains("kodicia_webhook_deliveries_total{").contains("kodicia_login_failures_total{")
-				.contains("kodicia_ratelimit_requests_total{").contains("kodicia_login_lockouts_started_total ");
+				.contains("kodicia_ratelimit_requests_total{").contains("kodicia_login_lockouts_started_total ")
+				.contains("kodicia_admin_actions_total{").contains("kodicia_webhook_redeliveries_total ");
 		assertThat(scrape).doesNotContain(email).doesNotContain(SENTINEL_PASSWORD).doesNotContain(TOKEN)
 				.doesNotContain(STORE).doesNotContain(s.token()).doesNotContain(m.apiKey()).doesNotContain(m.publicKey())
 				.doesNotContain(m.tenant().getSlug()).doesNotContain(m.tenant().getName())
@@ -287,7 +354,7 @@ public class MetricsFlowsTest extends PayphoneTestSupport {
 			Matcher label = Pattern.compile("([a-zA-Z_][a-zA-Z0-9_]*)=\"").matcher(series.group(2));
 			while (label.find()) {
 				assertThat(label.group(1)).as(series.group(1)).isIn("status", "type", "gateway", "provider",
-						"operation", "outcome", "result", "kind", "le", "bucket");
+						"operation", "outcome", "result", "kind", "le", "bucket", "action");
 			}
 		}
 		// bucket values (rate limiter) come from the fixed bucket-name set only

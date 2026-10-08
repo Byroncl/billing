@@ -12,6 +12,7 @@ import jakarta.persistence.Version;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
+import java.util.UUID;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
@@ -30,6 +31,10 @@ public class OutboxJob {
 	@GeneratedValue(strategy = GenerationType.IDENTITY)
 	private Long id;
 
+	/** The identifier staff use in the admin ops API (the internal id is never exposed). */
+	@Column(name = "public_id", nullable = false, unique = true, updatable = false)
+	private UUID publicId;
+
 	@Column(nullable = false, updatable = false, length = 30)
 	private String type;
 
@@ -37,8 +42,8 @@ public class OutboxJob {
 	@Column(name = "aggregate_id", nullable = false, updatable = false)
 	private Long aggregateId;
 
+	/** Non-sensitive data. Only a webhook redelivery rewrites it (it records its own times, see {@link #resetForRedelivery}). */
 	@JdbcTypeCode(SqlTypes.JSON)
-	@Column(updatable = false)
 	private Map<String, Object> payload;
 
 	@Enumerated(EnumType.STRING)
@@ -87,6 +92,7 @@ public class OutboxJob {
 	public static OutboxJob create(String type, Long aggregateId, Map<String, Object> payload, int maxAttempts,
 			Instant now) {
 		OutboxJob job = new OutboxJob();
+		job.publicId = UUID.randomUUID();
 		job.type = type;
 		job.aggregateId = aggregateId;
 		job.payload = payload;
@@ -105,6 +111,73 @@ public class OutboxJob {
 		job.nextAttemptAt = firstAttemptAt;
 		job.deadlineAt = deadlineAt;
 		return job;
+	}
+
+	/**
+	 * Staff retry (PENDING or DEAD -> PENDING): a fresh budget. Attempts back to 0, due now, the last error and any lock
+	 * cleared. The job keeps its type, aggregate, payload, maximum attempts and deadline. A claimed, finished or canceled job
+	 * is refused.
+	 */
+	public void retryNow(Instant now) {
+		if (status != OutboxStatus.PENDING && status != OutboxStatus.DEAD) {
+			throw new IllegalStateException("Outbox job is " + status + ", expected PENDING or DEAD");
+		}
+		this.status = OutboxStatus.PENDING;
+		this.attempts = 0;
+		this.nextAttemptAt = now;
+		this.lockedAt = null;
+		this.lastError = null;
+		this.updatedAt = now;
+	}
+
+	/** Payload key that holds the epoch seconds of the accepted webhook redeliveries (a bounded list, see below). */
+	public static final String REDELIVERIES_KEY = "redeliveries";
+
+	/**
+	 * Webhook redelivery (DONE or DEAD -> PENDING): like {@link #retryNow} (a fresh budget, due now, last error cleared) but it
+	 * also accepts a job that already finished, and it records {@code now} in the payload list {@link #REDELIVERIES_KEY},
+	 * dropping every entry older than {@code window}, so the list never holds more than the redeliveries of the last window.
+	 * The rest of the payload (the event id above all) is untouched, so the same event is delivered again. Any other state is
+	 * refused.
+	 */
+	public void resetForRedelivery(Instant now, Duration window) {
+		if (status != OutboxStatus.DONE && status != OutboxStatus.DEAD) {
+			throw new IllegalStateException("Outbox job is " + status + ", expected DONE or DEAD");
+		}
+		Map<String, Object> next = new java.util.LinkedHashMap<>(payload == null ? Map.of() : payload);
+		java.util.List<Long> times = new java.util.ArrayList<>(redeliveryTimes(now.minus(window)));
+		times.add(now.getEpochSecond());
+		next.put(REDELIVERIES_KEY, times);
+		this.payload = next;
+		this.status = OutboxStatus.PENDING;
+		this.attempts = 0;
+		this.nextAttemptAt = now;
+		this.lockedAt = null;
+		this.lastError = null;
+		this.updatedAt = now;
+	}
+
+	/** How many redeliveries were accepted at or after {@code since}. */
+	public int redeliveriesSince(Instant since) {
+		return redeliveryTimes(since).size();
+	}
+
+	private java.util.List<Long> redeliveryTimes(Instant since) {
+		Object stored = payload == null ? null : payload.get(REDELIVERIES_KEY);
+		if (!(stored instanceof java.util.List<?> list)) {
+			return java.util.List.of();
+		}
+		return list.stream().filter(Number.class::isInstance).map(n -> ((Number) n).longValue())
+				.filter(epoch -> epoch >= since.getEpochSecond()).toList();
+	}
+
+	/** Staff cancel (PENDING or DEAD -> SKIPPED, terminal): the same end state as {@link #cancel}, also for a dead job. */
+	public void cancelByStaff(Instant now) {
+		if (status != OutboxStatus.PENDING && status != OutboxStatus.DEAD) {
+			throw new IllegalStateException("Outbox job is " + status + ", expected PENDING or DEAD");
+		}
+		this.status = OutboxStatus.SKIPPED;
+		this.updatedAt = now;
 	}
 
 	/** PENDING -> SKIPPED: withdraws a job that has not been claimed yet (terminal). */
@@ -246,6 +319,10 @@ public class OutboxJob {
 
 	public Long getId() {
 		return id;
+	}
+
+	public UUID getPublicId() {
+		return publicId;
 	}
 
 	public String getType() {
