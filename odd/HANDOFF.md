@@ -690,3 +690,9 @@ RED with stubs (controller and service skeletons that compile and answer placeho
 ### For the e2e writer
 
 Staff endpoints as above; a permission-limited user: create a platform user, assign `FINANCE` (`PUT /api/v1/platform-users/{id}/roles`, body `{"roleIds":["00000000-0000-4000-8000-00000000a003"]}`) for read and write, `SUPPORT` (`...a002`) or `READ_ONLY` (`...a004`) for read only, or a custom role with `refunds:read` or `refunds:write` through `POST /api/v1/admin/roles` (scope PLATFORM); log in as that user for the bearer. A tenant-scope token gets 403 without `requiredPermission`.
+
+## Continuing on another machine (Engram)
+
+The Engram memory of this project is exported in `odd/engram-export.json` (project `kodicia-billing`, exported 2026-10-08).
+On the new machine, with Engram installed: `engram import odd/engram-export.json`, then `engram context kodicia-billing`.
+Re-export with `engram export odd/engram-export.json --project kodicia-billing` before switching machines again.
