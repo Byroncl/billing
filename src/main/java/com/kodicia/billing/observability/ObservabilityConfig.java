@@ -12,7 +12,8 @@ class ObservabilityConfig {
 	@Bean
 	FilterRegistrationBean<RequestIdFilter> requestIdFilter() {
 		FilterRegistrationBean<RequestIdFilter> bean = new FilterRegistrationBean<>(new RequestIdFilter());
-		bean.setOrder(5);
+		// Runs BEFORE the rate limiter (order 5) so that even a 429 carries its X-Request-Id; no other filter shares 4.
+		bean.setOrder(4);
 		return bean;
 	}
 }
