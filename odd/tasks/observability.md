@@ -37,8 +37,8 @@ G. Docs: HANDOFF gets a section "Operations": ports and endpoints, the managemen
 
 ## Tasks
 - [ ] T39a Metrics endpoint on a separate management port, business metrics, structured logs and request id (Java, tests)
-- [ ] T39b Docker observability overlay: Prometheus, Alertmanager, Grafana, dashboard and alert rules, validated and exercised end to end
-- [ ] T39c Backups with a verified restore, CI workflow, operations docs
+- [x] T39b Docker observability overlay: Prometheus, Alertmanager, Grafana, dashboard and alert rules, validated and exercised end to end (not committed)
+- [x] T39c Backups with a verified restore, CI workflow, operations docs (not committed)
 (route: delegated writer session dev-k2, three sequential writers; trigger: 2+ non-trivial files)
 
 ## Acceptance
@@ -58,7 +58,14 @@ G. Docs: HANDOFF gets a section "Operations": ports and endpoints, the managemen
 - odd/HANDOFF.md (append the Operations section), odd/tasks/observability.md
 
 ## Progress / evidence
-(pending)
+T39a notes (Java, written by dev-k2; not committed): RED was 24 new tests, 21 failing (13 failures, 8 errors) against stubs; GREEN after implementation. Default suite 1852 tests (1828 + 24 new), 0 failures, 1 skipped by design; postgres group 693 (684 + 9 new: PgMetricsFlowsTest 7, PgBusinessGaugesOutageTest 2). Management port proven with real sockets in `ManagementPortTest` (two servers, main port 404 for /actuator/** and the metrics path). Deviations: 3 grouped queries per 15 s refresh (24 h by status, in-flight by status and gateway, outbox) instead of one; the in-flight query is bounded to `kodicia.observability.in-flight-lookback` (7d) so the created_at index serves it; outbox DONE/SKIPPED are not counted; extra bounded label values `connection_error` (webhook) and `error` (provider outcome). MockMvc contexts keep the actuator on the main port (the test `ManagementInitializer` skips `management.server.*`) because MockMvc has no second server.
+
+T39b notes (dev-k2; not committed): files `docker-compose.observability.yml`, `ops/observability/**`. Pinned images prom/prometheus:v3.5.0, prom/alertmanager:v0.28.1, grafana/grafana:11.6.0. promtool check rules (11 rules) and check config, amtool check-config: all SUCCESS. Exercised for real in project `kodicia-obs` (own throwaway base in the scratchpad: db + fake Payphone + the real app run from target/classes with ~/.m2 mounted read-only, because `./mvnw -o package` cannot run offline (maven-jar-plugin missing) and the e2e image predates T39a): target UP, business metrics visible after real payments (APPROVED, webhook blocked_address, provider outcomes), Grafana datasource and dashboard provisioned (anonymous 401), dead outbox job -> KodiciaOutboxDeadJobs pending then firing and delivered to Alertmanager (null receiver); DB stopped -> KodiciaReadinessDegraded and KodiciaHikariPendingConnections pending, readiness 503, container healthcheck failing, JSON logs with requestId; recovered after DB start. Real metric name is `hikaricp_connections*` (the spec said `hikari_*`). The overlay's network is EXTERNAL (name from KODICIA_APP_NETWORK, default kodicia-billing-net) because the base composes name their networks. Teardown with `down -v`; docker lists before/after identical.
+
+T39c notes (dev-k2; not committed): files `docker-compose.backup.yml`, `ops/backup/backup.sh`, `ops/backup/restore-verify.sh`, `.github/workflows/ci.yml`, HANDOFF section "Operations (T39c)". Design: the restore check is a compose service (profile `restore-verify`, `network_mode: none`, backup volume read-only, caps dropped except CHOWN/SETUID/SETGID/FOWNER) that starts its own throwaway postgres on a unix socket in a tmpfs, so it can never reach the live database. Manifest keeps counts before AND after the dump; the restored count must lie between them (the dump runs while the app writes). Exercised for real in project `kodicia-obs` (scratch base: real app from target/classes, 3 real payments): backup taken (21 Flyway rows, 3 transactions), restore-verify PASS; damaged bytes -> FAIL (checksum); truncated dump with matching checksum -> FAIL (pg_restore); manifest with wrong tenants count -> FAIL (count DIFF); retention: dumps backdated with `touch -d` (20 d deleted, 5 d kept at 14 d), unreachable database keeps all old files and exits 1 in run-once mode. openssl is NOT in postgres:16-alpine: encryption is not available, the script warns loudly when BACKUP_PASSPHRASE is set (openssl branch written but NOT exercised). Compose config -q passes for base, e2e, and each overlay (dummy env). CI is not executed and not machine-validated (no linter offline; actions on major tags, not SHAs). Docker lists before/after identical after `down -v`.
+
+## Progress summary (T39a + T39b + T39c)
+All three tasks implemented and exercised locally; nothing is committed (the orchestrator commits on `feat/observability`). Open items for the user: replace action tags with commit SHAs and run the CI once; set a real Alertmanager receiver; arrange the off-host backup copy; backup encryption needs an image with openssl or an encrypted off-host copy; rotating GATEWAY_CREDENTIALS_KEY has no tool yet.
 
 ## Next step
 When the rate-limiting work (T36, other session) is merged, register its `RateLimitStats` as metrics through the MeterBinder convention.

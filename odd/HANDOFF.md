@@ -24,7 +24,7 @@ Backend for a payment gateway provider (Ecuador only, USD only). Kodicia integra
 - PostgreSQL group (needs Docker): `./mvnw -B test -Dgroups=postgres -DexcludedGroups=`. 684 tests (after T29), about 2 minutes. Testcontainers starts its OWN throwaway `postgres:16-alpine` on a random port and never reuses an existing container; it runs with `max_connections=300` because each cached Spring context keeps its own 10-connection pool. Tests live in `src/test/java/com/kodicia/billing/postgres` (`Pg*Test`: thin subclasses re-running the H2 tests on PostgreSQL, plus PostgreSQL-only tests). The EXPLAIN report is written to `target/postgres-explain.txt`. Run it as a separate step after the default suite (the forked JVM has died once or twice when started right after it: just re-run).
 - Outage test (pauses and unpauses ONLY its own Testcontainers PostgreSQL): `./mvnw -B test -Dgroups=postgres -DexcludedGroups= -Dtest=PgDatabaseOutageTest`.
 - API docs (Scalar): `/scalar`; OpenAPI JSON at `/v3/api-docs/{admin,merchant,widget,auth,webhooks}`.
-- Health: `GET /actuator/health` (and `/liveness`, `/readiness`), no auth, no details; only `health` is exposed. Readiness includes the database (503 DOWN while unreachable); liveness never does.
+- Health: `GET /actuator/health` (and `/liveness`, `/readiness`), no auth, no details. Since T39a the actuator lives on a SEPARATE management port (`KODICIA_MANAGEMENT_PORT`, default 8081, bound to `KODICIA_MANAGEMENT_ADDRESS`, default 127.0.0.1; compose sets 0.0.0.0 inside the container and does NOT publish it) and exposes only `health` and `prometheus`; the main port answers 404 for every `/actuator/**` path. Readiness includes the database (503 DOWN while unreachable); liveness never does.
 - Database outage behaviour (T23): any connection-class failure answers `503 application/problem+json` with a fixed detail and `Retry-After: 5`, never SQL, host or driver text. The auth filters fail closed with the same 503, never 401. Schedulers survive an outage and resume by themselves. Logs: one WARN per source per 30 s. An unreachable DB at boot logs one clear ERROR (host:port/db, no credentials).
 
 ## 3. Environment variables and properties
@@ -209,3 +209,53 @@ How to add a provider: create a package next to `transactions/payphone` with a `
 - Test-first (observe RED before implementation), one feature document per task in `odd/tasks/`.
 - Conventional commits split by work unit, no AI attribution.
 - Never read or print the real `.env`; never run the live smoke test or compose from automated sessions.
+
+## Metrics: how to add a series (T39a)
+Code lives in `com.kodicia.billing.observability`. One `MeterBinder` bean per area registers that area's series (see `BusinessGauges`, `HookMeters`); a counter or timer is incremented from business code through a one-line static hook (`KodiciaMetrics`), which writes to Micrometer's global registry, so constructors do not change. To wire a new area (for example the rate limiter's stats): add a `MeterBinder` bean there, add its hook, and extend `MetricsFlowsTest`. Hard rule: label values come from a closed set in code (enum names, gateway codes); never a tenant, transaction id, e-mail, IP, token or URL. Gauges are fed by `BusinessGaugesScheduler` (15 s, grouped queries, quiet during a database outage); a scrape never queries the database.
+Catalog: `kodicia_transactions{status}`, `kodicia_transactions_in_flight{status}`, `kodicia_oldest_in_flight_seconds`, `kodicia_outbox_jobs{type,status}`, `kodicia_outbox_oldest_due_seconds{type}`, `kodicia_outbox_dead_jobs{type}`, `kodicia_payment_queue_depth{gateway}`, `kodicia_provider_calls_seconds{provider,operation,outcome}` (histogram), `kodicia_webhook_deliveries_total{result}`, `kodicia_login_failures_total{kind}`, `kodicia_idempotency_replays_total`, plus the built-in JVM, Hikari, `http_server_requests` (URI template) and scheduled-task series. Logs: `KODICIA_LOG_FORMAT=json` selects Spring Boot's structured logging (logstash layout); every request has an `X-Request-Id` (kept only if `[A-Za-z0-9._-]{1,64}`, else generated) in the response header and the `requestId` log field.
+
+## Observability overlay (T39b)
+Start the base stack first, then the overlay (it joins the base network as an EXTERNAL network, so one combined first `up` cannot work): `docker compose up -d`, then `GRAFANA_ADMIN_PASSWORD=... docker compose -f docker-compose.yml -f docker-compose.observability.yml --profile observability up -d`. With the e2e compose set `KODICIA_APP_NETWORK=kodicia-e2e-net` (default `kodicia-billing-net`). Everything listens on 127.0.0.1: Prometheus 9095, Alertmanager 9096, Grafana 3005 (`admin` + `GRAFANA_ADMIN_PASSWORD`, required, no default). Files: `ops/observability/` (prometheus.yml, rules/kodicia.yml with 11 alerts and a runbook comment each, alertmanager.yml with a NULL receiver and commented Slack/e-mail examples, Grafana provisioning, dashboard `Kodicia billing`). Images pinned: prom/prometheus:v3.5.0, prom/alertmanager:v0.28.1, grafana/grafana:11.6.0. Hikari metrics are named `hikaricp_connections*` (not `hikari_*`). DB readiness is not a metric: the dashboard and `KodiciaReadinessDegraded` derive it from the Hikari pool (no connections, or acquisition timeouts); the container healthcheck (readiness on 8081) is the authoritative signal. After editing a rule file run `docker compose restart prometheus` (rules are bind-mounted read-only, there is no reload endpoint).
+
+## Operations (T39c)
+**Ports (all on 127.0.0.1).** App API 8080 (`APP_PORT`); management 8081 inside the container only, NOT published (actuator `health` with the probes plus `prometheus`; the main port answers 404 for `/actuator/**`); Prometheus 9095, Alertmanager 9096, Grafana 3005. Metric catalog, the cardinality rule and how to add a series: "Metrics: how to add a series (T39a)". The observability stack and its files: "Observability overlay (T39b)".
+
+**Start order.** The overlays join the app's network as an EXTERNAL network (`KODICIA_APP_NETWORK`, default `kodicia-billing-net`, `kodicia-e2e-net` for the e2e compose), so the base stack always starts first:
+```
+docker compose up -d
+GRAFANA_ADMIN_PASSWORD=... docker compose -f docker-compose.yml -f docker-compose.observability.yml --profile observability up -d
+DB_USERNAME=... DB_PASSWORD=... docker compose -f docker-compose.yml -f docker-compose.backup.yml --profile backup up -d backup
+```
+(Use the same `--env-file`/environment you use for the base stack; the overlays have no `env_file`.)
+
+**Alerts** (`ops/observability/rules/kodicia.yml`, a runbook comment on each; first response):
+- `KodiciaAppDown`: check `docker compose ps` and `logs app`; a restart loop usually means a bad secret or database.
+- `KodiciaReadinessDegraded`: database unreachable or pool exhausted; check the db container, then Hikari panels.
+- `KodiciaOutboxDeadJobs`: a job exhausted its retries; read `outbox_jobs.last_error` (fixed reason codes), fix the cause, then re-queue by hand.
+- `KodiciaOutboxBacklogOld`: the worker is stuck or the provider is slow; check the worker logs and provider panels.
+- `KodiciaOldestInFlightTransaction`: a payment waits over 30 min; check VERIFY jobs and the provider status.
+- `KodiciaPaymentQueueDeep`: more than 50 queued links; the provider budget is the limit, expect waits.
+- `KodiciaProviderErrorRatioHigh`: provider 5xx or 429; check the provider status page, the app already backs off.
+- `KodiciaPaymentFailureRatioHigh`: more than 20% FAILED; look at `transaction_events` reason codes for one cause.
+- `KodiciaHttp5xxRatioHigh`: look at error logs by `requestId`; a recent deploy is the first suspect.
+- `KodiciaHikariPendingConnections`: pool saturated; look for slow queries or locks before raising the pool size.
+- `KodiciaLoginFailureSpike`: probable credential stuffing; check by `kind`, consider blocking at the proxy.
+Alerts go to a NULL receiver until you add Slack or e-mail in `ops/observability/alertmanager.yml` (commented examples there).
+
+**Backups (`docker-compose.backup.yml`, `ops/backup/`).** The `backup` service (postgres:16-alpine, no published ports) writes `kodicia-<UTC>.dump` (`pg_dump -Fc`) and `kodicia-<UTC>.manifest` (checksum, Flyway history and table counts before and after the dump) to the named volume `backup-data`, atomically (temp name, rename), every `BACKUP_INTERVAL_SECONDS` (default 86400) and deletes files older than `BACKUP_RETENTION_DAYS` (default 14) only after a successful backup. Implied RPO: one interval (up to 24 h of payments by default; shorten the interval if that is too much). Encryption: openssl is NOT in postgres:16-alpine, so `BACKUP_PASSPHRASE` only produces a loud warning and dumps stay unencrypted: protect the volume and every copy, or encrypt the copy when you move it off the host. The script has an openssl branch (`aes-256-cbc -pbkdf2`) that was NOT exercised for that reason.
+- Verify (do this regularly, it never touches the live database): `docker compose -f docker-compose.yml -f docker-compose.backup.yml --profile restore-verify run --rm restore-verify`. It starts a throwaway server with no network inside the container, restores the newest dump (or `RESTORE_MANIFEST=<file>`), compares counts with the manifest and prints `PASS`/`FAIL`, exit 0/1. Checks: checksum, `pg_restore`, row counts.
+- Off-host copy is YOUR responsibility: copy `kodicia-*` out of the volume on a schedule to storage on another machine, for example mount the volume read-only in a throwaway container (`-v <project>_backup-data:/b:ro`) and copy `/b` out with rsync, scp or your cloud CLI. A backup only on the same host dies with it.
+- Restore into production (RTO: minutes for small databases, dominated by `pg_restore` time and your own steps): (1) stop the app (`docker compose stop app`) so nothing writes; (2) keep the broken volume until the end (do not `down -v`); (3) run restore-verify on the dump you will use and wait for PASS; (4) create the target database empty (`dropdb`/`createdb` or a fresh `db` volume); (5) copy the dump into the db container and run `pg_restore --no-owner --no-privileges --exit-on-error -U "$POSTGRES_USER" -d "$POSTGRES_DB" <file>`; (6) start the app: Flyway sees the restored history and applies only newer migrations; (7) check readiness on 8081 and a test payment. Never print or commit the database password; the app's keys (`GATEWAY_CREDENTIALS_KEY`, `JWT_SECRET`) are NOT in the dump and must come from your secrets store, otherwise stored gateway credentials cannot be decrypted.
+- Do not run `down -v` on the backup overlay in production: it deletes the backup volume.
+
+**CI (`.github/workflows/ci.yml`).** On push to `main` and pull requests: `test` (Temurin 21, Maven cache, default suite, then the postgres group) and `compose-lint` (`docker compose config -q` for the base, e2e, observability and backup files with dummy values). Limits: never executed on GitHub (written offline, not machine-validated); actions are pinned to major tags, not commit SHAs (replace with full SHAs when you can look them up). No secrets are used; deployment is out of scope.
+
+**Production deployment checklist.**
+- Terminate HTTPS at a proxy or load balancer and set `server.forward-headers-strategy` (for example `framework`) so client IPs and https links are right; keep 8081, the database and the observability ports off the public network.
+- Secrets in a manager or protected env files, never in git: `DB_PASSWORD`, `GATEWAY_CREDENTIALS_KEY`, `JWT_SECRET`, `GRAFANA_ADMIN_PASSWORD`, `PLATFORM_ADMIN_*` (clear the admin variables after the first start).
+- Set `KODICIA_PUBLIC_BASE_URL` (https only; compose does not pass it yet, add it to the app environment).
+- Resource limits for each container (memory and CPU) and Prometheus disk sized for 15 days.
+- Ship the JSON logs (`KODICIA_LOG_FORMAT=json`, correlate by `requestId`) to your log store; Docker's default json-file driver needs rotation.
+- Off-host, tested backups (above) and a calendar reminder to run restore-verify.
+- Key rotation reminder: rotate the Payphone endpoint keys and the JWT secret on a schedule and after any suspected leak; rotating `GATEWAY_CREDENTIALS_KEY` needs re-encrypting stored credentials (no tool exists yet).
+- Configure a real Alertmanager receiver before relying on alerts.

@@ -1,0 +1,67 @@
+# Backup overlay (T39c): scheduled pg_dump plus a verified-restore job. It is an OVERLAY: combine it with the base stack.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.backup.yml --profile backup up -d backup
+#   docker compose -f docker-compose.yml -f docker-compose.backup.yml --profile restore-verify run --rm restore-verify
+#
+# Needs the same DB_USERNAME / DB_PASSWORD (and optional DB_NAME) as the base stack, supplied the same way (your own
+# environment or --env-file); there is no env_file here. Optional: BACKUP_INTERVAL_SECONDS (86400), BACKUP_RETENTION_DAYS (14),
+# BACKUP_PASSPHRASE (see the openssl note below), KODICIA_APP_NETWORK, RESTORE_SCRATCH_SIZE (2g).
+#
+# Network: like the observability overlay, `backup` joins the app's network as an EXTERNAL network (name from
+# KODICIA_APP_NETWORK, default kodicia-billing-net; kodicia-e2e-net for docker-compose.e2e.yml), so the base stack must run
+# first. It reaches the database as host `db` on that network. Nothing is published to the host. No container_name is fixed.
+#
+# Backups land in the named volume `backup-data` (compose prefixes the project name, for example kodicia-billing_backup-data).
+# `down -v` DELETES that volume and every backup in it: use plain `down` (or `stop backup`) in production.
+#
+# openssl is NOT present in postgres:16-alpine: setting BACKUP_PASSPHRASE only makes the script print a loud warning and the
+# dump stays unencrypted. Protect the volume and any off-host copy. The restore check runs without network access and with the
+# volume mounted read-only; it starts its own throwaway server inside the container, never touching the live database.
+
+services:
+  backup:
+    image: postgres:16-alpine
+    profiles: ["backup"]
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/ops/backup.sh"]
+    environment:
+      PGHOST: ${BACKUP_DB_HOST:-db}
+      PGUSER: ${DB_USERNAME:?DB_USERNAME is required}
+      PGPASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+      PGDATABASE: ${DB_NAME:-kodicia_billing}
+      BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-86400}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+      BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:-}
+    volumes:
+      - ./ops/backup:/ops:ro
+      - backup-data:/backups
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    networks:
+      - appnet
+
+  restore-verify:
+    image: postgres:16-alpine
+    profiles: ["restore-verify"]
+    entrypoint: ["/bin/sh", "/ops/restore-verify.sh"]
+    environment:
+      BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:-}
+      RESTORE_MANIFEST: ${RESTORE_MANIFEST:-}
+    volumes:
+      - ./ops/backup:/ops:ro
+      - backup-data:/backups:ro
+    tmpfs:
+      - /scratch:size=${RESTORE_SCRATCH_SIZE:-2g}
+    network_mode: none
+    # chown (private working copy), setuid/setgid (su-exec to the postgres user: initdb refuses to run as root).
+    cap_drop: ["ALL"]
+    cap_add: ["CHOWN", "SETUID", "SETGID", "FOWNER"]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  backup-data:
+
+networks:
+  appnet:
+    external: true
+    name: ${KODICIA_APP_NETWORK:-kodicia-billing-net}
