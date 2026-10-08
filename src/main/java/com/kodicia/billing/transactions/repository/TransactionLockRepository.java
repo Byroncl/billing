@@ -38,6 +38,16 @@ public class TransactionLockRepository {
 		return rows.stream().findFirst();
 	}
 
+	/** Locks and returns the transaction with this public id of ANY tenant (staff only); empty when there is none. */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public Optional<Transaction> lockByPublicIdOfAnyTenant(UUID publicId, int timeoutMillis) {
+		List<Transaction> rows = entityManager
+				.createQuery("select t from Transaction t where t.publicId = :publicId", Transaction.class)
+				.setParameter("publicId", publicId).setLockMode(LockModeType.PESSIMISTIC_WRITE)
+				.setHint(LOCK_TIMEOUT, timeoutMillis).getResultList();
+		return rows.stream().findFirst();
+	}
+
 	/** Locks and returns the transaction with this internal id; empty when there is none. */
 	@Transactional(propagation = Propagation.MANDATORY)
 	public Optional<Transaction> lockById(Long id, int timeoutMillis) {

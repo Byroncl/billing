@@ -158,9 +158,9 @@ public class AdminPermissionGuardTest extends TransactionsTestSupport {
 
 	@Test
 	void theDefaultCatalogCodesUsedHaveNoTenantOnlyCode() {
-		// a code that exists only for TENANT (webhooks:*, refunds:*) must never guard an admin handler
+		// a code that exists only for TENANT (webhooks:*) must never (refunds:* became a PLATFORM code too in T35b) guard an admin handler
 		Set<String> used = AdminPermissionGuard.codesUsed(mapping.getHandlerMethods());
-		assertThat(used).doesNotContain("webhooks:read", "webhooks:write", "refunds:read", "refunds:write");
+		assertThat(used).doesNotContain("webhooks:read", "webhooks:write");
 	}
 
 	// ---------------------------------------------------------------------------------------------- the fixtures prove the guard

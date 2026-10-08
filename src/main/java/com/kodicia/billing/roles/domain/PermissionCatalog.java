@@ -84,6 +84,8 @@ public record PermissionCatalog(List<PermissionDef> permissions, List<SystemRole
 				new PermissionDef(pl, "ops:read", "View the operational status of the platform."),
 				new PermissionDef(pl, "ops:write", "Run operational actions on the platform."),
 				new PermissionDef(pl, "audit:read", "View the audit log of administrative actions."),
+				new PermissionDef(pl, "refunds:read", "View the refunds of any tenant."),
+				new PermissionDef(pl, "refunds:write", "Request refunds of any tenant's approved transactions."),
 				// TENANT: the users of one tenant (tenant portal).
 				new PermissionDef(te, "transactions:read", "View the tenant's transactions."),
 				new PermissionDef(te, "reports:read", "View the tenant's reports."),
@@ -107,8 +109,9 @@ public record PermissionCatalog(List<PermissionDef> permissions, List<SystemRole
 						"Read access to the whole platform plus the operational permissions.",
 						d -> d.isRead() || d.code().startsWith("ops:")),
 				new SystemRoleDef(pl, "FINANCE", SystemRoles.PLATFORM_FINANCE,
-						"Read access to transactions and reports.",
-						d -> d.code().equals("transactions:read") || d.code().equals("reports:read")),
+						"Read access to transactions and reports, and permission to view and request refunds.",
+						d -> d.code().equals("transactions:read") || d.code().equals("reports:read")
+								|| d.code().startsWith("refunds:")),
 				new SystemRoleDef(pl, "READ_ONLY", SystemRoles.PLATFORM_READ_ONLY,
 						"Read access to the whole platform, no changes.", PermissionDef::isRead),
 				new SystemRoleDef(te, "OWNER", SystemRoles.TENANT_OWNER,

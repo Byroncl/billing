@@ -30,7 +30,9 @@ Let a tenant reverse or refund an approved payment through the provider, with a 
 - [ ] T33 Refunds/reversals: migration, refund entity and events, per-transaction locking, `REFUND` job, port method + Payphone adapter via a fake server, capability guard use, API (merchant and admin), webhooks, limits integration, docs, tests (route: delegated writer session dev-k; trigger: 2+ non-trivial files; DO NOT START until the preconditions are met). Not done as a whole: T35b remains.
   - [x] T35a part 1: schema V28/V29, entity, per-transaction lock, `REFUND` job, port and adapters, request service (writer dev-k2, not committed)
   - [x] T35a part 2: merchant API and scopes, webhooks `refund.completed|failed`, limits and report integration, metrics, optional alert, docs, outbox ops fix, e2e scenario 11 (writer dev-k2, not committed)
-  - [ ] T35b: staff endpoints, tenant-portal endpoints, PLATFORM and TENANT permissions `refunds:read|write`, audit rows, e2e additions (after T40 is in main)
+  - [x] T35b staff (Java): endpoints `POST /api/v1/admin/transactions/{publicId}/refunds`, `GET /api/v1/admin/refunds`, `GET /api/v1/admin/refunds/{publicId}`, PLATFORM permissions `refunds:read|write` (SUPER_ADMIN and FINANCE both, SUPPORT and READ_ONLY read; code sync, no migration), `REFUND_REQUEST` audit row in the creating transaction (refusals audited as `STATE_NOT_ALLOWED`), docs, tests (writer, not committed). Details: HANDOFF "Refunds (T35b staff)". Route: delegated writer; trigger: 2+ non-trivial files.
+  - [x] T35b e2e addendum: staff refund flow appended to scenario 11 (section 9b), PASS on a scratch `kodicia-obs` stack (not committed)
+  - [ ] T35b remaining: tenant-portal endpoints under `/api/v1/tenant/**` (with T40c) and its e2e
 
 ## Acceptance
 - Default suite and postgres group green; no real Payphone call anywhere; no secrets in logs/events/payloads/responses.

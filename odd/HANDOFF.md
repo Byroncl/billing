@@ -597,3 +597,37 @@ In-flight refunds (`REQUESTED`, `PROCESSING`) reserve their amount under the per
 ### Note for T35b
 
 Staff and portal endpoints call `RefundService.create` with `RequesterKind.PLATFORM_USER` (or a tenant-user kind, which needs a schema decision: `requested_by_kind` has a CHECK of `API_KEY`/`PLATFORM_USER`) and read through `RefundQueries` (which is tenant-scoped; add a cross-tenant variant for the admin list with a constant statement count). The `refund.*` webhooks and the metrics already fire from the settlement, whoever asked. The platform transaction responses show `refundedAmount`; add `refundableAmount` there if the dashboard needs it (it needs the in-flight sum: one grouped statement, as `RefundQueries.figures` does for the merchant list). Audit rows (`REFUND_REQUEST`) go through `AdminAuditService` in the same transaction as the request.
+
+## Refunds (T35b staff)
+
+The platform (staff) refund endpoints. The tenant-portal refund endpoints come with T40c (not here). No migration. Feature document: `odd/tasks/refunds.md`. The Payphone reversal is still UNVERIFIED against the real service.
+
+The staff flow is proved end to end against the real app and the fake Payphone by section 9b of e2e scenario 11 (PASS on a scratch `kodicia-obs` stack; tenant API keys on `/admin` answer 401).
+
+### Endpoints (platform bearer token, group `admin` in Scalar, tag "Admin refunds")
+
+| Call | Permission | Answer |
+|---|---|---|
+| `POST /api/v1/admin/transactions/{publicId}/refunds` | `refunds:write` | 202 with the refund; body `{"amount": 10.00 (optional), "reasonCode": "CUSTOMER_REQUEST"}`; optional `Idempotency-Key` |
+| `GET /api/v1/admin/refunds` | `refunds:read` | page of the refunds of every tenant; filters `tenantPublicId` (unknown: 404), `status`, `createdFrom`, `createdTo`; `page`, `size` (1-100), `sort` (`createdAt`, `amount`, `status`; default `createdAt,desc`) |
+| `GET /api/v1/admin/refunds/{publicId}` | `refunds:read` | one refund of any tenant, 404 if unknown |
+
+- Resource: every field of the merchant refund plus `tenantPublicId`, `tenantName`, `tenantSlug` and `requestedByKind` (`API_KEY` or `PLATFORM_USER`, a fixed code: which key or user is not shown; the staff request is in the audit trail). Never an internal id, requester id, idempotency data or provider text. The tenant filter is `tenantPublicId` only (the same as the admin transaction list); there is no slug filter.
+- Rules are NOT duplicated: `AdminRefundService` calls `RefundService.create` with `requested_by_kind = PLATFORM_USER`, `requested_by_id` = the acting platform user's internal id, any tenant (`CreateRefund.byStaff`, tenant null; the record refuses a null tenant for any other requester kind) and takes the row lock through `TransactionLock.acquireOfAnyTenant`. Same 409/422/400/404/503 fixed texts as the merchant API. Idempotency is scoped per platform user: the same key and request replays (202 plus `Idempotent-Replayed: true`), another staff user may use the same string, the same key with another request is 422.
+- List: ONE data and ONE count statement (plus the tenant lookup when filtered by tenant), constant as the data grows (`AdminRefundRepository`, `AdminRefundQueries`; a test proves it, H2 and PostgreSQL).
+
+### Permissions and grants (decision, no migration)
+
+`refunds:read` and `refunds:write` are new PLATFORM entries in `PermissionCatalog.defaults()` (the TENANT ones already existed). Grants are RULES in code, mirrored into the database by the startup `PermissionCatalogSync` (also into databases that already have the system roles: no migration needed): SUPER_ADMIN both (all permissions); FINANCE both (`refunds:*` added to its rule; it is the role that handles money); SUPPORT and READ_ONLY `refunds:read` only (they hold every `:read` automatically). Custom roles may be given either one. The catalog is now 25 PLATFORM and 14 TENANT permissions.
+
+### Audit rule
+
+One `REFUND_REQUEST` row (`AdminAction.REFUND_REQUEST`) per ACCEPTED creation, written in the SAME database transaction as the refund (a hook of `RefundService.create` runs inside the creating transaction, after the refund, its job and its history event), so a rollback leaves neither. Target type TRANSACTION (the refunded transaction's public id: the one object that exists for refusals too; no `REFUND` target type was added), the refund as `related_public_id`, result `OK`. A replay of an idempotent request writes no second row. A 409 refusal is audited with result `STATE_NOT_ALLOWED` and no refund, in its own short transaction after the refused one rolled back (all five refusal reasons share that code: the `result_code` CHECK of V25 was not relaxed by V30, so finer codes would need a migration; the reason is the 409 text the caller got). No row for 404 (no target), 400/422 (bad input, reused key), 503 or 403. `GET /api/v1/admin/ops/audit?action=REFUND_REQUEST` lists them; `kodicia_admin_actions_total{action="REFUND_REQUEST"}` is pre-registered (`HookMeters.ADMIN_ACTIONS`) and counts accepted ones only, like the other actions.
+
+### Evidence
+
+RED with stubs (controller and service skeletons that compile and answer placeholders): 53 run (including the guard and docs tests) 26 failures + 1 error with the catalog entries absent (mostly 403), then 17 failures + 4 errors once the catalog existed (wrong 202/200 answers, missing JSON fields, no audit rows, no 400/422/409/404). GREEN: the new classes 62 run, 0 failures. Whole default suite 2722 run, 0 failures, 1 skipped (baseline 2693); postgres group 1087 run, 0 failures (baseline 1066). Existing tests changed because a list legitimately grew: `AdminPermissionGuardTest` (refunds:* are no longer tenant-only), `PermissionCatalogTest` (platform set, FINANCE), `RolesModelTest` (FINANCE grants, a tenant-only code for the scope test), `RefundApiDocsTest` (the admin group now has refund paths). Known isolation flake, not ours: `RolesModelTest.theFirstRunOnEmptyTables...` fails when the class runs ALONE (the captured startup log contains `jdbc:`) and passes in the suite.
+
+### For the e2e writer
+
+Staff endpoints as above; a permission-limited user: create a platform user, assign `FINANCE` (`PUT /api/v1/platform-users/{id}/roles`, body `{"roleIds":["00000000-0000-4000-8000-00000000a003"]}`) for read and write, `SUPPORT` (`...a002`) or `READ_ONLY` (`...a004`) for read only, or a custom role with `refunds:read` or `refunds:write` through `POST /api/v1/admin/roles` (scope PLATFORM); log in as that user for the bearer. A tenant-scope token gets 403 without `requiredPermission`.

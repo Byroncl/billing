@@ -41,7 +41,7 @@ public class AdminAuditController {
 	@ApiResponse(responseCode = "200", description = "A page of audit entries.")
 	@ApiResponse(responseCode = "404", description = "The `platformUserPublicId` filter names a platform user that does not exist.")
 	public PageResponse<AuditEntryResponse> list(
-			@Parameter(description = "Only this action: OUTBOX_RETRY, OUTBOX_CANCEL, WEBHOOK_REDELIVER, ROLE_CREATE, ROLE_UPDATE, ROLE_DELETE, ROLE_ASSIGN or ROLE_UNASSIGN.")
+			@Parameter(description = "Only this action: OUTBOX_RETRY, OUTBOX_CANCEL, WEBHOOK_REDELIVER, ROLE_CREATE, ROLE_UPDATE, ROLE_DELETE, ROLE_ASSIGN, ROLE_UNASSIGN or REFUND_REQUEST.")
 			@RequestParam(required = false) AdminAction action,
 			@Parameter(description = "Only the actions of this platform user (public id). Unknown user: 404.")
 			@RequestParam(required = false) UUID platformUserPublicId,

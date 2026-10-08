@@ -252,8 +252,8 @@ public class RolesModelTest extends TransactionsTestSupport {
 		// tenants:write exists only in the platform catalog
 		assertThatThrownBy(() -> custom(TENANT, tenant.getId(), "wrong", "tenants:write"))
 				.isInstanceOf(InvalidRoleException.class);
-		// refunds:read exists only in the tenant catalog
-		assertThatThrownBy(() -> custom(PLATFORM, null, "wrong", "refunds:read")).isInstanceOf(InvalidRoleException.class);
+		// webhooks:read exists only in the tenant catalog (refunds:* are in both since T35b)
+		assertThatThrownBy(() -> custom(PLATFORM, null, "wrong", "webhooks:read")).isInstanceOf(InvalidRoleException.class);
 		assertThatThrownBy(() -> custom(PLATFORM, null, "unknown", "nothing:here")).isInstanceOf(InvalidRoleException.class);
 		assertThatThrownBy(() -> custom(PLATFORM, null, "badcode", "Bad Code")).isInstanceOf(InvalidRoleException.class);
 		// nothing was created by the failed attempts
@@ -646,7 +646,8 @@ public class RolesModelTest extends TransactionsTestSupport {
 		assertThat(result.rolesUpdated()).isOne();
 		Role finance = roles.findByPublicId(SystemRoles.PLATFORM_FINANCE).orElseThrow();
 		assertThat(finance.system()).isTrue();
-		assertThat(roles.permissionCodes(finance.publicId())).containsExactlyInAnyOrder("transactions:read", "reports:read");
+		assertThat(roles.permissionCodes(finance.publicId())).containsExactlyInAnyOrder("transactions:read", "reports:read",
+				"refunds:read", "refunds:write");
 		SystemRoleDef support = catalog.systemRoles().stream().filter(r -> r.publicId().equals(SystemRoles.PLATFORM_SUPPORT))
 				.findFirst().orElseThrow();
 		assertThat(roles.findByPublicId(SystemRoles.PLATFORM_SUPPORT)).get().extracting(Role::description)

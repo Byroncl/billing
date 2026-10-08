@@ -36,7 +36,7 @@ class PermissionCatalogTest {
 				"users:read", "users:write", "apikeys:read", "apikeys:write", "gateways:read", "gateways:write",
 				"settings:read", "settings:write", "limits:read", "limits:write", "transactions:read", "reports:read",
 				"platform-users:read", "platform-users:write", "roles:read", "roles:write", "crypto:read", "crypto:rotate",
-				"ops:read", "ops:write", "audit:read");
+				"ops:read", "ops:write", "audit:read", "refunds:read", "refunds:write");
 	}
 
 	@Test
@@ -99,7 +99,7 @@ class PermissionCatalogTest {
 		Set<String> support = new HashSet<>(reads);
 		support.add("ops:write");
 		assertThat(granted(PermissionScope.PLATFORM, "SUPPORT")).isEqualTo(support);
-		assertThat(granted(PermissionScope.PLATFORM, "FINANCE")).containsExactlyInAnyOrder("transactions:read",
+		assertThat(granted(PermissionScope.PLATFORM, "FINANCE")).containsExactlyInAnyOrder("transactions:read", "refunds:read", "refunds:write",
 				"reports:read");
 	}
 

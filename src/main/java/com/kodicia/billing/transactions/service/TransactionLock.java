@@ -46,6 +46,17 @@ public class TransactionLock {
 	}
 
 	/**
+	 * Locks and returns the transaction with this public id of ANY tenant: the staff path only (the merchant path always passes its
+	 * own tenant through {@link #acquire(UUID, Long)}).
+	 *
+	 * @throws org.springframework.dao.PessimisticLockingFailureException when it cannot be taken within the timeout
+	 */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public Optional<Transaction> acquireOfAnyTenant(UUID publicId) {
+		return locks.lockByPublicIdOfAnyTenant(publicId, timeoutMillis);
+	}
+
+	/**
 	 * Locks and returns the transaction with this internal id (used by the settlement, which knows the refund).
 	 *
 	 * @throws org.springframework.dao.PessimisticLockingFailureException when it cannot be taken within the timeout

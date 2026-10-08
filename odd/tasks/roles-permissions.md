@@ -134,5 +134,7 @@ Deviations / things to double check: (1) migration V30 (coordinator-approved): d
 
 Open points for T40c: (1) tenant users' roles and names are in place (`GET|PUT /api/v1/tenants/{t}/users/{u}/roles`, `roles` in the user responses, `EffectivePermissionService` tenant variant) but nothing enforces tenant permissions yet. (2) There is no "last OWNER" rule for a tenant (a tenant can end with no OWNER); decide it with the portal. (3) Tenant admins cannot manage their own roles (the `roles:*` TENANT permissions exist but no portal endpoint uses them). (4) `related_public_id` is only in the table; add it to the audit read endpoint if support needs to see which role an assignment named. (5) `PlatformUserRepository.findByPublicIdForUpdate` and `LastSuperAdminGuard.protect` are the only way to reduce the active SUPER_ADMIN set: any future operation that does (for example deleting platform users) MUST call them in the same transaction.
 
+T35b note: the PLATFORM catalog gained `refunds:read` and `refunds:write` (25 PLATFORM permissions now, code sync, no migration). Grants: SUPER_ADMIN both, FINANCE both (its rule now includes `refunds:*`), SUPPORT and READ_ONLY read only (they hold every `:read`). The staff endpoints are in HANDOFF "Refunds (T35b staff)".
+
 ## Next step
-T35 refunds (adds `refunds:*` permissions), then the front.
+Tenant-portal refund endpoints (T40c), then the front.

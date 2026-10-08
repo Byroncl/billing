@@ -29,6 +29,7 @@ import java.time.Instant;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -92,6 +93,20 @@ public class RefundService {
 	 */
 	public record CreateRefund(Long tenantId, UUID transactionPublicId, BigDecimal amount, RefundReason reason,
 			RequesterKind requestedByKind, Long requestedById, String idempotencyKey) {
+
+		/** A null tenant means "any tenant" and is only for staff: an API key always acts inside its own tenant. */
+		public CreateRefund {
+			if (tenantId == null && requestedByKind != RequesterKind.PLATFORM_USER) {
+				throw new IllegalArgumentException("Only a platform user may refund across tenants");
+			}
+		}
+
+		/** A staff request: any tenant's transaction, requested by the platform user with this internal id. */
+		public static CreateRefund byStaff(UUID transactionPublicId, BigDecimal amount, RefundReason reason,
+				Long platformUserId, String idempotencyKey) {
+			return new CreateRefund(null, transactionPublicId, amount, reason, RequesterKind.PLATFORM_USER, platformUserId,
+					idempotencyKey);
+		}
 	}
 
 	/** The stored refund, the public id of its transaction, and whether it is the replay of an earlier request. */
@@ -109,11 +124,21 @@ public class RefundService {
 	 * @throws org.springframework.dao.PessimisticLockingFailureException (503) when the transaction lock times out
 	 */
 	public Created create(CreateRefund command) {
+		return create(command, created -> {
+		});
+	}
+
+	/**
+	 * The same, and {@code inTransaction} runs INSIDE the creating database transaction, once, only for a refund this call really
+	 * recorded (never for a replay), after the refund, its job and its history event were written: whatever it writes (the staff
+	 * audit row) commits or rolls back together with the refund. If it throws, nothing of the request is kept.
+	 */
+	public Created create(CreateRefund command, Consumer<Created> inTransaction) {
 		BigDecimal amount = validatedAmount(command.amount());
 		String key = command.idempotencyKey() == null ? null : IdempotencyKeys.validate(command.idempotencyKey());
 		String hash = key == null ? null : requestHash(command, amount);
 		try {
-			return transactionTemplate.execute(status -> createLocked(command, amount, key, hash));
+			return transactionTemplate.execute(status -> createLocked(command, amount, key, hash, inTransaction));
 		}
 		catch (DataIntegrityViolationException e) {
 			if (key == null) {
@@ -121,7 +146,7 @@ public class RefundService {
 			}
 			// The same key raced on ANOTHER transaction (different row locks) and lost the unique index: the winner is committed now,
 			// so one retry finds it and answers as any later request would (a replay, or the "key reused" refusal).
-			return transactionTemplate.execute(status -> createLocked(command, amount, key, hash));
+			return transactionTemplate.execute(status -> createLocked(command, amount, key, hash, inTransaction));
 		}
 	}
 
@@ -136,9 +161,11 @@ public class RefundService {
 		return left.signum() < 0 ? BigDecimal.ZERO.setScale(2) : left.setScale(2);
 	}
 
-	private Created createLocked(CreateRefund command, BigDecimal explicitAmount, String key, String hash) {
+	private Created createLocked(CreateRefund command, BigDecimal explicitAmount, String key, String hash,
+			Consumer<Created> inTransaction) {
 		// The lock is the FIRST statement: everything below sees what every earlier request and settlement committed.
-		Transaction transaction = lock.acquire(command.transactionPublicId(), command.tenantId())
+		Transaction transaction = (command.tenantId() == null ? lock.acquireOfAnyTenant(command.transactionPublicId())
+				: lock.acquire(command.transactionPublicId(), command.tenantId()))
 				.orElseThrow(TransactionNotFoundException::new);
 
 		if (key != null) {
@@ -185,7 +212,9 @@ public class RefundService {
 		else {
 			outbox.enqueue(RefundJobHandler.TYPE, refund.getId(), null, outboxProperties.maxAttempts());
 		}
-		return new Created(refund, transaction.getPublicId(), false);
+		Created created = new Created(refund, transaction.getPublicId(), false);
+		inTransaction.accept(created);
+		return created;
 	}
 
 	/**

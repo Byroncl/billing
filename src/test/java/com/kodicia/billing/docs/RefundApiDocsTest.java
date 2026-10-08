@@ -57,9 +57,12 @@ class RefundApiDocsTest {
 		assertThat(names(merchant.get("paths"))).contains(CREATE, GET);
 		assertThat(op(merchant, CREATE, "post").isMissingNode()).isFalse();
 		assertThat(op(merchant, CREATE, "get").isMissingNode()).isFalse();
-		for (String other : List.of("admin", "widget", "auth", "webhooks")) {
+		for (String other : List.of("widget", "auth", "webhooks")) {
 			assertThat(doc(other).get("paths").toString()).as(other).doesNotContain("/refunds");
 		}
+		// the staff refund paths (T35b) live in the admin group, never the merchant one
+		assertThat(names(merchant.get("paths"))).noneMatch(p -> p.startsWith("/api/v1/admin"));
+		assertThat(names(doc("admin").get("paths"))).doesNotContain(CREATE, GET);
 	}
 
 	@Test
@@ -146,7 +149,8 @@ class RefundApiDocsTest {
 		assertThat(admin.at("/components/schemas/OutboxJobResponse/properties/type/description").asString())
 				.contains("REFUND_WEBHOOK");
 		assertThat(admin.at("/components/schemas/AdminTransactionResponse/properties/refundedAmount").isMissingNode()).isFalse();
-		assertThat(names(admin.get("paths"))).noneMatch(p -> p.contains("/refunds"));
+		// the merchant refund paths are not in the admin group; the staff ones are (AdminRefundApiDocsTest)
+		assertThat(names(admin.get("paths"))).noneMatch(p -> p.startsWith("/api/v1/merchant"));
 		assertThat(admin.at("/components/schemas/CreateApiKeyRequest/properties/scopes/items/enum").toString())
 				.contains("refunds:write").contains("refunds:read");
 	}

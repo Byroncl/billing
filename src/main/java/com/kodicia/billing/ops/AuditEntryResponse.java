@@ -7,7 +7,7 @@ import java.util.UUID;
 /** One entry of the staff audit trail. The actor is shown by public id and name only (no e-mail, no internal id). */
 @Schema(description = "One audited staff action. The actor is exposed as public id and name only.")
 public record AuditEntryResponse(
-		@Schema(description = "What was done: OUTBOX_RETRY, OUTBOX_CANCEL, WEBHOOK_REDELIVER, ROLE_CREATE, ROLE_UPDATE, ROLE_DELETE, ROLE_ASSIGN or ROLE_UNASSIGN.", example = "OUTBOX_RETRY") AdminAction action,
+		@Schema(description = "What was done: OUTBOX_RETRY, OUTBOX_CANCEL, WEBHOOK_REDELIVER, ROLE_CREATE, ROLE_UPDATE, ROLE_DELETE, ROLE_ASSIGN, ROLE_UNASSIGN or REFUND_REQUEST.", example = "OUTBOX_RETRY") AdminAction action,
 		@Schema(description = "Kind of object it was aimed at: OUTBOX_JOB, TRANSACTION, ROLE, PLATFORM_USER or TENANT_USER.", example = "OUTBOX_JOB") AuditTargetType targetType,
 		@Schema(description = "Public id of that object.", example = "5d1c2f0e-8a47-4b54-bd2f-0a9e5f3c7a11") UUID targetPublicId,
 		@Schema(description = "OK when the action took effect; otherwise the fixed reason it was refused (STATE_NOT_ALLOWED, "
