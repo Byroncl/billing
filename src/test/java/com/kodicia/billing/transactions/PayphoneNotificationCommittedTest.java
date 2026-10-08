@@ -166,6 +166,11 @@ public class PayphoneNotificationCommittedTest extends PayphoneTestSupport {
 			pool.shutdownNow();
 		}
 
+		// The racing worker claims jobs with SKIP LOCKED, so when a notification holds the VERIFY row at that instant it
+		// legitimately skips it and processes nothing. The outcome after the race must still be consistent: one more
+		// pass (what the scheduler does on its next tick) settles it, and a job that is already done is not touched again.
+		worker.runOnce();
+
 		assertThat(jdbc.queryForObject("select status from transactions where id = ?", String.class, id))
 				.isEqualTo("APPROVED");
 		assertThat(jobCount("VERIFY", id)).isEqualTo(1L);
