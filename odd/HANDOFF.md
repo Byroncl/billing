@@ -20,7 +20,7 @@ Backend for a payment gateway provider (Ecuador only, USD only). Kodicia integra
 
 ## 2. Run it and test it
 - JDK 21 and the Maven wrapper (`./mvnw`).
-- Default suite (H2, no Docker, tests tagged `postgres` and `payphone-live` are excluded by the `excludedGroups` pom property): `./mvnw -B test`. After T29: 1828 tests, 0 failures, 1 skipped (the opt-in live Payphone test, skipped by design).
+- Default suite (H2, no Docker, tests tagged `postgres` and `payphone-live` are excluded by the `excludedGroups` pom property): `./mvnw -B test`. After T36a: 2061 tests (1828 after T29), 0 failures, 1 skipped (the opt-in live Payphone test, skipped by design).
 - PostgreSQL group (needs Docker): `./mvnw -B test -Dgroups=postgres -DexcludedGroups=`. 684 tests (after T29), about 2 minutes. Testcontainers starts its OWN throwaway `postgres:16-alpine` on a random port and never reuses an existing container; it runs with `max_connections=300` because each cached Spring context keeps its own 10-connection pool. Tests live in `src/test/java/com/kodicia/billing/postgres` (`Pg*Test`: thin subclasses re-running the H2 tests on PostgreSQL, plus PostgreSQL-only tests). The EXPLAIN report is written to `target/postgres-explain.txt`. Run it as a separate step after the default suite (the forked JVM has died once or twice when started right after it: just re-run).
 - Outage test (pauses and unpauses ONLY its own Testcontainers PostgreSQL): `./mvnw -B test -Dgroups=postgres -DexcludedGroups= -Dtest=PgDatabaseOutageTest`.
 - API docs (Scalar): `/scalar`; OpenAPI JSON at `/v3/api-docs/{admin,merchant,widget,auth,webhooks}`.
@@ -41,6 +41,8 @@ Required to boot (the app refuses to start without them): `GATEWAY_CREDENTIALS_K
 | `JWT_SECRET` | YES | Base64, at least 32 bytes. Signs platform-admin access tokens (HS256, issuer `kodicia-billing`). |
 | `PLATFORM_ADMIN_EMAIL`, `PLATFORM_ADMIN_PASSWORD` | no | First platform admin, created at startup ONLY when `platform_users` is empty and both are set (password 12+ chars, at most 72 bytes; never logged). Remove them once the admin exists. |
 | `DOCS_ENABLED` | no | `true` by default in the app (compose default `false`). Turns off both the OpenAPI JSON and Scalar. |
+| `KODICIA_RATELIMIT_ENABLED` | no | `true` by default. `false` switches EVERY in-memory rate limit off (see "Rate limiting (T36a)"). |
+| `KODICIA_RATELIMIT_PEPPER` | no | Optional base64 secret (at least 16 bytes, e.g. `openssl rand -base64 32`) that keys the in-memory bucket hashes. NOT `JWT_SECRET`, NOT `GATEWAY_CREDENTIALS_KEY`. |
 | `DB_CONNECTION_TIMEOUT_MS` | no | Hikari connection timeout, default `5000`. |
 | `DB_VALIDATION_TIMEOUT_MS` | no | Hikari validation timeout, default `3000`. |
 | `DB_KEEPALIVE_MS` | no | Hikari keepalive, default `300000`. |
@@ -164,11 +166,72 @@ In-flight = PENDING, QUEUED, AWAITING_PAYMENT (`TransactionStatus.IN_FLIGHT`): n
 ```
 bash dev-tools/e2e/up.sh        # build + start + wait healthy
 bash dev-tools/e2e/seed.sh      # tenant, key, PAYPHONE gateway with fake credentials
-bash dev-tools/e2e/run-e2e.sh   # 7 scenarios (happy, cancel, 401/403, queue, idempotency, CORS, notification hint), exit 1 on FAIL
+bash dev-tools/e2e/run-e2e.sh   # 8 scenarios (happy, cancel, 401/403, queue, idempotency, CORS, notification hint, login lockout + real 429), exit 1 on FAIL
 bash dev-tools/e2e/demo.sh      # optional: demo page on 127.0.0.1:8099 + api-base, public key and a fresh token
 bash dev-tools/e2e/down.sh      # remove everything of kodicia-e2e, verify nothing remains
 ```
-**Against the REAL Payphone:** `dev-tools/e2e/seed-real.sh`, run by you with `TOKEN_PAYPHONE`, `STORE_ID_PAYPHONE`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `API_BASE` in your shell (it never reads a `.env`), after rebuilding your own stack to the current code (migrations V14 to V21 apply). Steps, safety notes and troubleshooting: `dev-tools/e2e/README.md`. Evidence: `odd/tasks/widget-e2e.md`. Notes: the checkout preflight echoes any well-formed origin (it cannot know the tenant) and the real origin check is the 403 on the actual request; the e2e stack uses `links-per-minute=12` so a burst queues visibly. Not verified: the real Payphone and the widget DOM layer (check the demo page in a browser).
+**Against the REAL Payphone:** `dev-tools/e2e/seed-real.sh`, run by you with `TOKEN_PAYPHONE`, `STORE_ID_PAYPHONE`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `API_BASE` in your shell (it never reads a `.env`), after rebuilding your own stack to the current code (migrations V14 to V22 apply). Steps, safety notes and troubleshooting: `dev-tools/e2e/README.md`. Evidence: `odd/tasks/widget-e2e.md`. Notes: the checkout preflight echoes any well-formed origin (it cannot know the tenant) and the real origin check is the 403 on the actual request; the e2e stack uses `links-per-minute=12` so a burst queues visibly. Not verified: the real Payphone and the widget DOM layer (check the demo page in a browser).
+
+## Rate limiting (T36a)
+In-memory token buckets (package `com.kodicia.billing.ratelimit`), no new dependency, no Redis. The durable login lockout (T36b) is documented in "Durable login lockout (T36b)" at the end of this section.
+
+**Read this first.**
+- **N instances:** every limit is per application instance, so with N instances the effective limits are N times larger. A shared store such as Redis would make them global; it is NOT built.
+- **Proxy:** the client address is `request.getRemoteAddr()` ONLY. `X-Forwarded-For`, `Forwarded`, `X-Real-IP` are never read (spoofable). Behind a proxy or load balancer set `server.forward-headers-strategy` (the same setting `allowedIps` needs) or every client shares the proxy's bucket.
+- **Disable:** `KODICIA_RATELIMIT_ENABLED=false` (property `kodicia.ratelimit.enabled`) removes the filters, the registry and the sweeper entirely; the `RateLimitStats` bean stays. The test profile runs with it OFF; dedicated tests switch it on with tiny limits.
+- **Fail open:** if the limiter throws internally the request is served normally (never a 5xx) and ONE line per minute is logged with the exception class name only (no message, no subject, no stack trace). The durable lockout (T36b) fails closed instead (503).
+
+**Properties** (`kodicia.ratelimit.*`; every limit is `<name>.per-minute` plus `<name>.burst`; `burst` defaults to `per-minute`; `per-minute=0` disables that one limit; negative or above 1 000 000 refuses to start; values below are the defaults):
+
+| Property | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | Master switch (`KODICIA_RATELIMIT_ENABLED`). |
+| `pepper` | unset | Optional base64 secret (at least 16 bytes) keying the in-memory subject hashes (HMAC-SHA256). Unset means plain SHA-256: nothing readable in a heap dump, but a low-entropy subject (an IPv4, an e-mail) can be confirmed by hashing a guess. Separate from every other secret; rotating it only resets the buckets. |
+| `max-buckets` | `50000` | Hard cap on live buckets (about 12 MB): the memory bound against unique-key floods. At the cap 10% go first (full buckets, then least recently used) and the current request is still evaluated. |
+| `sweep-enabled`, `sweep-interval-ms` | `true`, `30000` | The scheduled sweep that drops idle (full again) buckets; has its own scheduling switch, independent of the outbox. |
+| `ip.per-minute` | `600` | Coarse bucket per client address, on EVERY request except the never-limited paths. |
+| `login-ip.per-minute` | `20` | Both login endpoints (`/api/v1/auth/**`), per client address. |
+| `merchant-key.per-minute`, `.burst` | `600`, `100` | Per API key (hash of `X-API-Key`), checked BEFORE the key is looked up. |
+| `merchant-create-session.per-minute` | `120` | `POST /api/v1/merchant/checkout-sessions`, per API key (in addition to the line above). |
+| `merchant-invalid-ip.per-minute` | `60` | Per client address for requests whose key is invalid. Checked BEFORE the lookup, charged AFTER a 401 (a missing, blank or oversized key is charged at once). Side effect: while an address has used up this allowance, even a VALID key from that same address gets 429 until it refills (a shared NAT address with an attacker behind it can lock out its neighbours for a minute). |
+| `widget-token.per-minute` | `120` | Per checkout session token (the widget polls about 30 times a minute). Never for a CORS preflight (it has no token). |
+| `widget-ip.per-minute` | `300` | Per client address on the widget API (preflights count only here). |
+| `webhook-key.per-minute` | `120` | Per notification endpoint key (the path segment after the provider; case is part of the key). |
+| `webhook-ip.per-minute` | `300` | Per client address on `/api/v1/webhooks/**`. |
+| `admin-user.per-minute` | `600` | Per platform user (token subject), AFTER authentication; unauthenticated admin attempts only count in `ip`. |
+
+**Never limited:** `/actuator/**` (health probes), `/v3/api-docs/**`, `/scalar/**`. Everything else counts in the coarse `ip` bucket, including unknown paths. Path variants (trailing slash, `//`, dot segments, `;params`, percent-encoding, case, even malformed escapes) are classified with exactly the matchers the authentication filters use (`RequestPaths`), so a bypass spelling cannot dodge its bucket; `RateLimitPrefixesMatchAuthFiltersTest` keeps both in step.
+
+**The 429.** `application/problem+json`, `{"type":"about:blank","title":"Too Many Requests","status":429,"detail":"Too many requests. Please retry later.","instance":"<path>"}` and `Retry-After: <whole seconds, 1..3600>` (the longest refill wait among the empty buckets). Identical for every surface; it never names the subject (for `/api/v1/webhooks` the `instance` is the bare prefix because the path holds the secret endpoint key); never a 401. A request is limited if ANY of its buckets is empty and then consumes from NONE (tokens already taken are given back). Widget 429s echo a well-formed single `Origin` plus `Access-Control-Expose-Headers: Retry-After` (the limiter has no tenant to ask, and the preflight filter already echoes any well-formed origin), so the browser can read the status; other surfaces carry no CORS header.
+
+**Order.** The pre-auth limiter is filter order 5 (before platform 8, preflight 9, API key 10, checkout token 11), so a limited request never causes a database lookup (proved with Hibernate statistics in `RateLimitNoDatabaseAccessTest`). The per-admin-user limiter is order 12, after `PlatformAuthenticationFilter`.
+
+**Not verified:** behaviour under real multi-instance deployment and real proxies (only one instance and MockMvc were exercised), and the limits' fitness for production traffic (the defaults are generous guesses; watch `RateLimitStats` once observability lands).
+
+### Durable login lockout (T36b)
+Brute-force protection per (account, address) PAIR, stored in the database (migration `V22__login_attempts.sql`, table `login_attempts`), shared by both login endpoints through `LoginService` (`PLATFORM` and `TENANT` kinds). The `users` and `platform_users` tables are not touched. Unlike the in-memory buckets it is DURABLE and GLOBAL: with N instances the pair counters are shared (the lock survives a restart), the per-IP login bucket stays per instance.
+
+**Policy** (`kodicia.ratelimit.lockout.*`; it applies only when `kodicia.ratelimit.enabled` AND `lockout.enabled` are true; values are the defaults):
+
+| Property | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | The lockout's own switch (`kodicia.ratelimit.enabled=false` switches it off too). |
+| `max-failures` | `5` | Failed attempts inside one window that lock the pair. |
+| `window` | `15m` | The failure counter restarts when this long passed since the first failure of the window. |
+| `duration` | `15m` | The first lock; every repeated lockout doubles it (15, 30, 60 min ...). |
+| `max-duration` | `1h` | The doubling stops here. |
+| `retention` | `24h` | Idle pairs are deleted after this long; and a pair whose last lock is this old starts over at `duration` (the lockout memory is forgotten). Must not be below `max-duration`. |
+| `cleanup-enabled`, `cleanup-interval-ms` | `true`, `3600000` | The scheduled clean-up (own scheduling switch; OFF in tests, which call `LoginAttemptCleanup.deleteExpired()`). |
+
+**How it behaves.** A pair is (kind, hash of the trimmed lower-cased e-mail, hash of the client address). The address is `request.getRemoteAddr()` only (the controller passes it to `LoginService.login`; `X-Forwarded-For` is never read, so behind a proxy set `server.forward-headers-strategy`). Subjects are never stored or logged in clear: both are hashed with the same `SubjectHasher` as the in-memory keys (HMAC-SHA256 with `kodicia.ratelimit.pepper` when set, plain SHA-256 otherwise; each under its own prefix). Flow of a login: (1) the pair row is read WITHOUT locking; (2) the credentials are ALWAYS verified exactly as without a lockout (one BCrypt run, dummy hash for an unknown e-mail, 72-byte rule): a lock never shortens the work, so timing does not reveal it; (3) a locked pair gets the SAME generic 401 (`Invalid credentials.`, identical body and headers) even with the correct password, nothing is recorded, the lock is never extended and the user's `last_login_at` is not touched; (4) a bad credential on an unlocked pair is recorded under a short row lock (JPQL `PESSIMISTIC_WRITE` with the `kodicia.limits.lock-timeout-ms` hint, row created lazily with `INSERT ... ON CONFLICT DO NOTHING` like `gateway_rate_state`), re-checking under the lock whether the pair got locked meanwhile; reaching `max-failures` locks the pair until `now + min(duration x 2^lockouts, max-duration)`, counts the lockout and restarts the failure counter (the 5th failing answer is itself an ordinary 401); (5) a good credential deletes the pair's row. A lock ends exactly at `locked_until`. Locking a PAIR (not the account) means an attacker cannot lock a legitimate user out from other addresses. The per-IP login bucket (`login-ip`, 20 per minute) answers 429 BEFORE any of this and a limited request is never counted as a failure. Public docs only say that repeated failures get that address "temporarily blocked"; the thresholds are here.
+
+**Remembering and forgetting repeat lockouts.** `lockouts` counts the locks of the pair and `last_lockout_at` the last one. On the next failure after the lock ended, `lockouts` is reset to 0 if the last lock is at least `retention` old; the clean-up deletes pairs whose last failure AND end of last lock are older than `retention` (their memory goes with them). A pair that keeps failing without reaching the threshold is not deleted, but its lockout memory still expires by the first rule.
+
+**Fail closed.** If the lockout store cannot be read or written the login answers the standard 503 (`Retry-After: 5`, never a 401, never a token): a connection failure and a lock timeout on the pair row are rethrown to the existing resolver (the lock timeout gets the existing "account is busy" 503); any other unexpected error is turned into the same connection-class 503 and logged at most once a minute with the exception class name only. Only the in-memory limiter fails open.
+
+**Clean-up and observability.** `LoginAttemptCleanupScheduler` (every `cleanup-interval-ms`) deletes the idle pairs; during a database outage it logs one collapsed WARN (no stack trace) and resumes. `RateLimitStats`: `login-lockout` (`allowed` = attempts whose pair was not locked, `limited` = attempts answered 401 because the pair was locked) and `login-lockout-started` (`allowed` = locks started); no subject in any name.
+
+**Manual unlock.** There is NO unlock endpoint and it is not a feature to expose. If ever needed, delete the row of the pair from `login_attempts` (identify it by the hashes, not by e-mail: compute them as described above or clear the whole table); otherwise the lock ends by itself (at most 1 hour) and the rows expire after `retention`.
 
 ## 8. Done
 | Area | Notes |

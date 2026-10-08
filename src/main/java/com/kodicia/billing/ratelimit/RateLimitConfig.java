@@ -1,0 +1,91 @@
+package com.kodicia.billing.ratelimit;
+
+import java.time.Clock;
+import java.time.Duration;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.scheduling.annotation.EnableScheduling;
+
+/**
+ * In-memory rate limiting wiring. The filters are registrations (not scanned components) so controller slice tests
+ * are unaffected, like the authentication filters in {@code AuthFilterConfig}.
+ */
+@Configuration(proxyBeanMethods = false)
+@EnableConfigurationProperties(RateLimitProperties.class)
+class RateLimitConfig {
+
+	/** Before every authentication filter (platform 8, preflight 9, api key 10, checkout token 11). */
+	static final int ORDER = 5;
+	/** After the platform authentication filter (8), on its own number (nothing else uses it). */
+	static final int ADMIN_USER_ORDER = 12;
+
+	private static final Logger log = LoggerFactory.getLogger(RateLimitConfig.class);
+
+	@Bean
+	InMemoryRateLimitStats rateLimitStats() {
+		return new InMemoryRateLimitStats();
+	}
+
+	@Bean
+	SubjectHasher subjectHasher(RateLimitProperties properties) {
+		return new SubjectHasher(properties.pepperBytes());
+	}
+
+	@Bean
+	FailOpenReporter failOpenReporter(ObjectProvider<Clock> clock) {
+		return new FailOpenReporter(line -> log.warn("{}", line), clock.getIfUnique(Clock::systemUTC),
+				Duration.ofMinutes(1));
+	}
+
+	@Configuration(proxyBeanMethods = false)
+	@ConditionalOnProperty(name = "kodicia.ratelimit.enabled", havingValue = "true", matchIfMissing = true)
+	static class Enforcement {
+
+		@Bean
+		RateLimiterRegistry rateLimiterRegistry(RateLimitProperties properties, ObjectProvider<Clock> clock,
+				InMemoryRateLimitStats stats) {
+			return new RateLimiterRegistry(clock.getIfUnique(Clock::systemUTC), properties.maxBuckets(), stats);
+		}
+
+		@Bean
+		FilterRegistrationBean<RateLimitFilter> rateLimitFilter(RateLimiterRegistry registry,
+				RateLimitProperties properties, SubjectHasher hasher, FailOpenReporter failOpen) {
+			FilterRegistrationBean<RateLimitFilter> bean = new FilterRegistrationBean<>(
+					new RateLimitFilter(registry, properties, hasher, failOpen));
+			bean.setOrder(ORDER);
+			return bean;
+		}
+
+		@Bean
+		FilterRegistrationBean<AdminRateLimitFilter> adminRateLimitFilter(RateLimiterRegistry registry,
+				RateLimitProperties properties, SubjectHasher hasher, FailOpenReporter failOpen) {
+			FilterRegistrationBean<AdminRateLimitFilter> bean = new FilterRegistrationBean<>(
+					new AdminRateLimitFilter(registry, properties, hasher, failOpen));
+			bean.setOrder(ADMIN_USER_ORDER);
+			return bean;
+		}
+
+		/**
+		 * The sweep has its own switch (off in tests that do not exercise it), like the outbox schedulers. Component
+		 * scanning also finds this nested class on its own, so it repeats the master switch instead of relying on the
+		 * enclosing class.
+		 */
+		@Configuration(proxyBeanMethods = false)
+		@EnableScheduling
+		@ConditionalOnProperty(name = { "kodicia.ratelimit.enabled", "kodicia.ratelimit.sweep-enabled" },
+				havingValue = "true", matchIfMissing = true)
+		static class Sweeping {
+
+			@Bean
+			RateLimitSweeper rateLimitSweeper(RateLimiterRegistry registry) {
+				return new RateLimitSweeper(registry, line -> log.warn("{}", line));
+			}
+		}
+	}
+}

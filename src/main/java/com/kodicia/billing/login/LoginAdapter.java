@@ -11,5 +11,13 @@ public interface LoginAdapter {
 
 	LoginKind kind();
 
-	Optional<AuthenticatedPrincipal> authenticate(String email, String password);
+	/**
+	 * @param recordLogin whether a success updates the user's last login time; false while the (account, address) pair is
+	 *                    locked, where the answer is a failure whatever the password (the verification still runs)
+	 */
+	Optional<AuthenticatedPrincipal> authenticate(String email, String password, boolean recordLogin);
+
+	default Optional<AuthenticatedPrincipal> authenticate(String email, String password) {
+		return authenticate(email, password, true);
+	}
 }

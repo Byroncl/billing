@@ -33,7 +33,7 @@ public class TenantUserLoginAdapter implements LoginAdapter {
 	}
 
 	@Override
-	public Optional<AuthenticatedPrincipal> authenticate(String email, String password) {
+	public Optional<AuthenticatedPrincipal> authenticate(String email, String password, boolean recordLogin) {
 		Optional<User> found = email == null || email.isEmpty() ? Optional.empty() : users.findByEmail(email);
 		// Exactly one BCrypt verification (against a dummy hash for an unknown email), then the state checks.
 		boolean passwordOk = verifier.verify(password, found.map(User::getPasswordHash).orElse(null));
@@ -48,7 +48,9 @@ public class TenantUserLoginAdapter implements LoginAdapter {
 		if (tenant.isEmpty() || !tenant.get().isActive() || tenant.get().isBlocked()) {
 			return Optional.empty();
 		}
-		users.recordLogin(user.getId(), clock.instant());
+		if (recordLogin) {
+			users.recordLogin(user.getId(), clock.instant());
+		}
 		return Optional.of(new AuthenticatedPrincipal(LoginKind.TENANT, user.getPublicId(), tenant.get().getPublicId()));
 	}
 }

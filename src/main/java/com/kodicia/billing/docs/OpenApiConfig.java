@@ -140,10 +140,38 @@ class OpenApiConfig {
 		return schemes;
 	}
 
+	/** Explains the rate limits in every group (the figures are the defaults of the {@code kodicia.ratelimit.*} properties). */
+	private static final String RATE_LIMITS = "**Rate limits:** a request beyond a limit is answered `429 Too Many Requests` "
+			+ "(`application/problem+json`, the fixed detail `Too many requests. Please retry later.`) with a `Retry-After` header "
+			+ "holding the whole seconds to wait. Limits are per application instance and configurable; the figures here are the "
+			+ "defaults. On top of the limits below every client IP address may send 600 requests per minute to the whole API. "
+			+ "The client address is the one the server sees (`X-Forwarded-For` is never trusted). Health checks and this "
+			+ "documentation are never limited.";
+
+	private static final Map<String, String> RATE_LIMIT_DETAILS = Map.of(
+			"merchant", "Limits are per API key (`X-API-Key`): 600 requests per minute with bursts of up to 100, and 120 "
+					+ "checkout sessions created per minute. Requests whose key is invalid are also limited to 60 per minute per "
+					+ "IP address. A limited request is answered before the key is even looked up.",
+			"widget", "Limits are per checkout session token (`X-Checkout-Token`): 120 requests per minute (the widget polls "
+					+ "about 30 times a minute), and 300 per minute per IP address. A CORS preflight carries no token, so it only "
+					+ "counts against the IP address. A 429 carries the CORS headers the browser needs to read it when the "
+					+ "request has a well-formed `Origin`.",
+			"admin", "Limits are per platform user: 600 requests per minute once the token is accepted. Requests without a valid "
+					+ "token only count against the IP address allowance.",
+			"auth", "Limits are per IP address: 20 per minute across both login endpoints. A limited request is answered 429 "
+					+ "and never reaches the credentials check. "
+					+ "Repeated failed logins for one account from one IP address get that address temporarily blocked for that "
+					+ "account (other addresses and other accounts are not affected, and the block lifts by itself). A blocked "
+					+ "attempt is answered with the same 401 `Invalid credentials.` as any other failure, even if the password is "
+					+ "correct, so the block is never revealed in a response.",
+			"webhooks", "Limits are per endpoint key (the random key in the URL): 120 notifications per minute, and 300 per "
+					+ "minute per IP address. A limited notification gets a plain 429, not the provider's own JSON.");
+
 	private GroupedOpenApi group(String name, String displayName, String description, String[] paths,
 			Map<String, SecurityScheme> schemes) {
+		String documented = description + "\n\n" + RATE_LIMITS + " " + RATE_LIMIT_DETAILS.getOrDefault(name, "");
 		return GroupedOpenApi.builder().group(name).displayName(displayName).pathsToMatch(paths)
-				.addOpenApiCustomizer(info(description))
+				.addOpenApiCustomizer(info(documented))
 				.addOpenApiCustomizer(security(schemes))
 				.addOpenApiCustomizer(new ProblemResponsesCustomizer(name)).build();
 	}

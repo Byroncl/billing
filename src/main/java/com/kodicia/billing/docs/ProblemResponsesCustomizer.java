@@ -115,6 +115,9 @@ class ProblemResponsesCustomizer implements OpenApiCustomizer {
 				}
 			}
 		}
+		// Every operation sits behind the in-memory rate limiter (kodicia.ratelimit.*), which answers before any lookup.
+		codes.put("429", "Too many requests. Please retry later. A rate limit was exceeded: the detail is the same fixed text "
+				+ "for every limit and never names the caller. Wait `Retry-After` seconds before retrying.");
 		// Every documented operation reads the database (auth filters included), so each can answer the outage 503.
 		if ("widget".equals(group) && path.endsWith("/pay")) {
 			codes.put("503", "The service is temporarily unavailable, or the payment provider is busy (its link queue is full): "
@@ -151,6 +154,11 @@ class ProblemResponsesCustomizer implements OpenApiCustomizer {
 			response.addHeaderObject("Retry-After", new Header()
 					.description("Seconds to wait before retrying.")
 					.schema(new IntegerSchema().example("502".equals(code) ? 10 : 5)));
+		}
+		else if ("429".equals(code)) {
+			response.addHeaderObject("Retry-After", new Header()
+					.description("Whole seconds to wait before retrying (at least 1, at most 3600).")
+					.schema(new IntegerSchema().example(30)));
 		}
 		op.getResponses().addApiResponse(code, response);
 	}
