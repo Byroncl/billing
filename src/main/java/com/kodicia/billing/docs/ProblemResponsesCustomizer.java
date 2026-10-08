@@ -25,6 +25,7 @@ class ProblemResponsesCustomizer implements OpenApiCustomizer {
 
 	private static final String PROBLEM_JSON = "application/problem+json";
 	private static final String ADMIN = "admin";
+	private static final String TENANT = "tenant";
 	/** The 403 of the admin group: a ProblemDetail that may carry the {@code requiredPermission} extension. */
 	static final String PERMISSION_DENIED = "PermissionDenied";
 
@@ -42,6 +43,9 @@ class ProblemResponsesCustomizer implements OpenApiCustomizer {
 		api.getComponents().addSchemas("ProblemDetail", problemDetail());
 		if (ADMIN.equals(group)) {
 			api.getComponents().addSchemas(PERMISSION_DENIED, permissionDenied());
+		}
+		else if (TENANT.equals(group)) {
+			api.getComponents().addSchemas(PERMISSION_DENIED, tenantPermissionDenied());
 		}
 		if (api.getPaths() == null) {
 			return;
@@ -108,6 +112,17 @@ class ProblemResponsesCustomizer implements OpenApiCustomizer {
 			// authentication or lookup problem exists there, only the shared database outage 503 added below.
 			case "webhooks" -> {
 			}
+			case "tenant" -> {
+				codes.put("401", "Missing, invalid or expired tenant access token, or its user or its tenant is no longer active "
+						+ "(every cause gives the same answer).");
+				codes.put("403", tenantForbidden(op));
+				if (hasInput || byId) {
+					codes.put("400", byId && !hasInput ? "Malformed id in the path." : "Invalid request.");
+				}
+				if (byId) {
+					codes.put("404", "Not found for the caller's tenant (another tenant's resource answers the same).");
+				}
+			}
 			default -> {
 				codes.put("401", "Missing, invalid or expired access token, or its user is no longer active.");
 				codes.put("403", forbidden(op));
@@ -169,6 +184,34 @@ class ProblemResponsesCustomizer implements OpenApiCustomizer {
 				+ "to the very next call with the same token.";
 	}
 
+	/** The tenant portal twin of {@link #forbidden}: a platform token, or a tenant user whose roles lack the permission. */
+	private static String tenantForbidden(Operation op) {
+		Object permission = op.getExtensions() == null ? null : op.getExtensions().get(RequiredPermissionCustomizer.EXTENSION);
+		if (permission == null) {
+			return "The token is not a tenant token (for example a platform token).";
+		}
+		return "The token is not a tenant token, or the tenant user does not hold the required permission `" + permission
+				+ "` (its roles do not grant it): the body then has the fixed detail `The required permission is missing.` and "
+				+ "the property `requiredPermission` with that code. Roles are read on every request, so a role change applies "
+				+ "to the very next call with the same token.";
+	}
+
+	private Schema<?> tenantPermissionDenied() {
+		ObjectSchema schema = new ObjectSchema();
+		schema.description("RFC 7807 problem document of a 403. Two cases: a platform token (detail `This endpoint requires a "
+				+ "tenant access token.`, no `requiredPermission`), and a tenant user without the permission the operation "
+				+ "requires (detail `The required permission is missing.` and `requiredPermission`). A handler that declares "
+				+ "neither a permission nor authenticated-only is denied by default with the same detail and no `requiredPermission`.");
+		schema.addProperty("type", new StringSchema().format("uri").example("about:blank"));
+		schema.addProperty("title", new StringSchema().example("Forbidden"));
+		schema.addProperty("status", new IntegerSchema().example(403));
+		schema.addProperty("detail", new StringSchema().example("The required permission is missing."));
+		schema.addProperty("instance", new StringSchema().format("uri").example("/api/v1/tenant/transactions"));
+		schema.addProperty("requiredPermission", new StringSchema().example("transactions:read").description(
+				"The permission code the operation needs (`resource:action`). Present only when the user lacks it."));
+		return schema;
+	}
+
 	private Schema<?> permissionDenied() {
 		ObjectSchema schema = new ObjectSchema();
 		schema.description("RFC 7807 problem document of a 403. Two cases: a tenant token (detail `This endpoint requires a "
@@ -209,7 +252,7 @@ class ProblemResponsesCustomizer implements OpenApiCustomizer {
 		if (op.getResponses().containsKey(code)) {
 			return;
 		}
-		boolean permissionBody = ADMIN.equals(group) && "403".equals(code);
+		boolean permissionBody = (ADMIN.equals(group) || TENANT.equals(group)) && "403".equals(code);
 		Schema<?> ref = new Schema<>().$ref("#/components/schemas/" + (permissionBody ? PERMISSION_DENIED : "ProblemDetail"));
 		ApiResponse response = new ApiResponse().description(description)
 				.content(new Content().addMediaType(PROBLEM_JSON, new MediaType().schema(ref)));

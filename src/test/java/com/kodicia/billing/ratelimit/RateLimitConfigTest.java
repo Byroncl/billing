@@ -23,8 +23,9 @@ class RateLimitConfigTest {
 			Map<String, FilterRegistrationBean> registrations = context.getBeansOfType(FilterRegistrationBean.class);
 			assertThat(registrations.values()).extracting(FilterRegistrationBean::getFilter)
 					.hasAtLeastOneElementOfType(RateLimitFilter.class)
-					.hasAtLeastOneElementOfType(AdminRateLimitFilter.class);
-			assertThat(registrations).hasSize(2);
+					.hasAtLeastOneElementOfType(AdminRateLimitFilter.class)
+						.hasAtLeastOneElementOfType(TenantRateLimitFilter.class);
+			assertThat(registrations).hasSize(3);
 		});
 	}
 
@@ -51,7 +52,7 @@ class RateLimitConfigTest {
 		runner.withPropertyValues("kodicia.ratelimit.sweep-enabled=false").run(context -> {
 			assertThat(context).hasNotFailed();
 			assertThat(context).doesNotHaveBean(RateLimitSweeper.class).hasSingleBean(RateLimiterRegistry.class);
-			assertThat(context.getBeansOfType(FilterRegistrationBean.class)).hasSize(2);
+			assertThat(context.getBeansOfType(FilterRegistrationBean.class)).hasSize(3);
 		});
 	}
 
@@ -84,5 +85,12 @@ class RateLimitConfigTest {
 		// auth orders (AuthFilterConfig): platform 8, preflight 9, api key 10, checkout token 11
 		assertThat(RateLimitConfig.ORDER).isLessThan(8);
 		assertThat(RateLimitConfig.ADMIN_USER_ORDER).isGreaterThan(8).isNotIn(9, 10, 11);
+	}
+
+	@Test
+	void theTenantLimiterRunsAfterTheTenantAuthenticationFilterOnItsOwnNumber() {
+		// tenant orders: authentication 14, per user limiter 15, permission check 16 (see AuthFilterConfig)
+		assertThat(RateLimitConfig.TENANT_USER_ORDER).isEqualTo(15).isGreaterThan(14).isNotEqualTo(RateLimitConfig.ADMIN_USER_ORDER)
+				.isGreaterThan(RateLimitConfig.ORDER);
 	}
 }

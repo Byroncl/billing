@@ -36,7 +36,7 @@ public class LoginController {
 	@PostMapping("/tenant/login")
 	@Operation(summary = "Tenant user login",
 			description = "Logs in a tenant's user. The returned token (`kind=tenant`) is not accepted by the admin "
-					+ "API (403): nothing consumes tenant tokens yet, they are reserved for the tenant portal. Every "
+					+ "API (403); it opens the tenant portal (`/api/v1/tenant/**`, the Tenant API group). Every "
 					+ "failure (unknown email, wrong password, inactive or blocked user, inactive or blocked tenant) "
 					+ "is the same 401 `Invalid credentials.`.")
 	public ResponseEntity<LoginResponse> tenantLogin(@Valid @RequestBody LoginRequest request,

@@ -26,7 +26,8 @@ public record RateLimitProperties(
 		@DefaultValue("30000") long sweepIntervalMs, @DefaultValue Limit ip, @DefaultValue Limit loginIp,
 		@DefaultValue Limit merchantKey, @DefaultValue Limit merchantCreateSession,
 		@DefaultValue Limit merchantInvalidIp, @DefaultValue Limit widgetToken, @DefaultValue Limit widgetIp,
-		@DefaultValue Limit webhookKey, @DefaultValue Limit webhookIp, @DefaultValue Limit adminUser) {
+		@DefaultValue Limit webhookKey, @DefaultValue Limit webhookIp, @DefaultValue Limit adminUser,
+		@DefaultValue Limit tenantUser) {
 
 	static final int MAX_RATE = 1_000_000;
 	static final int MIN_BUCKETS = 100;
@@ -62,6 +63,7 @@ public record RateLimitProperties(
 		webhookKey = resolve("webhook-key", webhookKey, 120, 0);
 		webhookIp = resolve("webhook-ip", webhookIp, 300, 0);
 		adminUser = resolve("admin-user", adminUser, 600, 0);
+		tenantUser = resolve("tenant-user", tenantUser, 600, 0);
 	}
 
 	private static Limit resolve(String name, Limit given, int defaultPerMinute, int defaultBurst) {
@@ -118,6 +120,6 @@ public record RateLimitProperties(
 				+ sweepIntervalMs + ", ip=" + ip + ", loginIp=" + loginIp + ", merchantKey=" + merchantKey
 				+ ", merchantCreateSession=" + merchantCreateSession + ", merchantInvalidIp=" + merchantInvalidIp
 				+ ", widgetToken=" + widgetToken + ", widgetIp=" + widgetIp + ", webhookKey=" + webhookKey
-				+ ", webhookIp=" + webhookIp + ", adminUser=" + adminUser + "]";
+				+ ", webhookIp=" + webhookIp + ", adminUser=" + adminUser + ", tenantUser=" + tenantUser + "]";
 	}
 }

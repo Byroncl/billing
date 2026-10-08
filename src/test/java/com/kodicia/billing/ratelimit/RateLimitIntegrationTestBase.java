@@ -49,7 +49,8 @@ import org.springframework.web.bind.annotation.RestController;
 		"kodicia.ratelimit.widget-ip.per-minute=60", "kodicia.ratelimit.widget-ip.burst=5",
 		"kodicia.ratelimit.webhook-key.per-minute=60", "kodicia.ratelimit.webhook-key.burst=3",
 		"kodicia.ratelimit.webhook-ip.per-minute=60", "kodicia.ratelimit.webhook-ip.burst=5",
-		"kodicia.ratelimit.admin-user.per-minute=6", "kodicia.ratelimit.admin-user.burst=3" })
+		"kodicia.ratelimit.admin-user.per-minute=6", "kodicia.ratelimit.admin-user.burst=3",
+		"kodicia.ratelimit.tenant-user.per-minute=6", "kodicia.ratelimit.tenant-user.burst=3" })
 @Import({ RateLimitIntegrationTestBase.Config.class, AdminTokens.class })
 abstract class RateLimitIntegrationTestBase {
 
@@ -79,6 +80,13 @@ abstract class RateLimitIntegrationTestBase {
 			@GetMapping("/api/v1/admin/rl-ping")
 			String admin() {
 				return "admin";
+			}
+
+			// a tenant portal handler must declare what it needs (deny by default): any authenticated tenant user may call it
+			@com.kodicia.billing.roles.AuthenticatedOnly
+			@GetMapping("/api/v1/tenant/rl-ping")
+			String tenant() {
+				return "tenant";
 			}
 
 			@GetMapping("/api/v1/rl-other")

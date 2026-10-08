@@ -32,7 +32,9 @@ import org.springframework.http.HttpStatus;
  * preflight, which has none) and {@code widget-ip};</li>
  * <li>{@code /api/v1/webhooks/**}: {@code webhook-key} (the endpoint key in the path) and {@code webhook-ip};</li>
  * <li>a malformed escape: the merchant and widget rules together (every authentication filter protects it);</li>
- * <li>admin paths: only {@code ip} here; the per-user bucket is {@link AdminRateLimitFilter}'s, after authentication.</li>
+ * <li>admin paths: only {@code ip} here; the per-user bucket is {@link AdminRateLimitFilter}'s, after authentication;</li>
+ * <li>tenant portal paths ({@code /api/v1/tenant/**}): only {@code ip} here; the per-user bucket is
+ * {@link TenantRateLimitFilter}'s, after authentication.</li>
  * </ul>
  *
  * <p>Fail open: if anything in the limiter throws, the failure is reported once a minute (class name only) and the

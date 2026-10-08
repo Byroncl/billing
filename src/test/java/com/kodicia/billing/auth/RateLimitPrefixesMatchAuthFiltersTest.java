@@ -34,6 +34,11 @@ class RateLimitPrefixesMatchAuthFiltersTest {
 			"/api/v1/gateways", "/api/v1/gateways/x/y", "/api/v1/platform-users", "/api/v1/platform-usersZ",
 			"/api/v1/admin", "/api/v1/admin/x", "/api/v1/adminfoo", "//api//v1//admin/x", "/api/v1/./admin",
 			"/api/v1/admin;x=1", "/api/v1/%61dmin", "/x/../api/v1/tenants", "/api/v1/tenants%zz",
+			// tenant portal
+			"/api/v1/tenant", "/api/v1/tenant/", "/api/v1/tenant/me", "/api/v1/tenant//me", "//api/v1/tenant/me",
+			"/api/v1/./tenant/me", "/api/v1/auth/../tenant/me", "/api/v1/tenant;a=b/me", "/api/v1/%74enant/me",
+			"/API/V1/TENANT/me", "/api/v1/tenantx", "/api/v1/tenant-not", "/api/v1/tenant%zz", "/api/v1/tenant/%zz",
+			"/api/v1/tenants/../tenant/me", "/api/v1/tenants/tenant",
 			// neither
 			"/", "/api", "/api/v1", "/api/v1/auth/platform/login", "/api/v1/webhooks/payphone/K/NotificacionPago",
 			"/actuator/health", "/v3/api-docs/merchant", "/scalar", "/api/v2/merchant/x", "/other");
@@ -106,14 +111,40 @@ class RateLimitPrefixesMatchAuthFiltersTest {
 	}
 
 	@Test
+	void everySpellingTheTenantFilterHandlesIsATenantRequestForTheLimiterAndViceVersa() {
+		TenantAuthenticationFilter filter = new TenantAuthenticationFilter(null, null);
+		PlatformAuthenticationFilter platform = new PlatformAuthenticationFilter(null, null);
+		for (String uri : VARIANTS) {
+			boolean authFilterHandles = !filter.shouldNotFilter(request(uri));
+			Surface surface = RequestSurfaces.classify(request(uri));
+			// a malformed escape is protected by every authentication filter: the limiter treats it as every surface
+			assertThat(surface == Surface.TENANT || surface == Surface.MALFORMED).as(uri).isEqualTo(authFilterHandles);
+			// the two protected areas are disjoint: no spelling is claimed by both the tenant and the platform filter
+			// (a malformed escape is claimed by all of them and answered 401 by the first, the platform one)
+			if (surface != Surface.MALFORMED) {
+				assertThat(authFilterHandles && !platform.shouldNotFilter(request(uri))).as(uri).isFalse();
+			}
+		}
+	}
+
+	@Test
+	void theTenantPrefixIsTheOneTheFilterAndTheControllersReallyUse() {
+		assertThat(RequestSurfaces.TENANT_PREFIX).isEqualTo(TenantAuthenticationFilter.PREFIX);
+		assertThat(RequestSurfaces.ADMIN_PREFIXES).doesNotContain(TenantAuthenticationFilter.PREFIX);
+		assertThat(PlatformAuthenticationFilter.PROTECTED_PREFIXES).noneMatch(
+				prefix -> prefix.equals(TenantAuthenticationFilter.PREFIX));
+	}
+
+	@Test
 	void nothingTheAuthFiltersProtectCanBeClassifiedAsNeverLimited() {
 		ApiKeyAuthenticationFilter merchant = new ApiKeyAuthenticationFilter(null);
 		CheckoutTokenFilter widget = new CheckoutTokenFilter(null, null, null, Duration.ofMinutes(1));
 		PlatformAuthenticationFilter admin = new PlatformAuthenticationFilter(null, null);
+		TenantAuthenticationFilter tenant = new TenantAuthenticationFilter(null, null);
 		for (String uri : VARIANTS) {
 			MockHttpServletRequest request = request(uri);
 			boolean protectedPath = !merchant.shouldNotFilter(request) || !widget.shouldNotFilter(request)
-					|| !admin.shouldNotFilter(request);
+					|| !admin.shouldNotFilter(request) || !tenant.shouldNotFilter(request);
 			if (protectedPath) {
 				assertThat(RequestSurfaces.classify(request)).as(uri).isNotIn(Surface.EXEMPT, Surface.OTHER);
 			}

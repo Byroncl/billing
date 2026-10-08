@@ -24,6 +24,13 @@ class RateLimitConfig {
 	static final int ORDER = 5;
 	/** After the platform authentication filter (8), on its own number (nothing else uses it). */
 	static final int ADMIN_USER_ORDER = 12;
+	/**
+	 * After the tenant authentication filter (14, see {@code AuthFilterConfig}) and before the tenant permission check (16): the
+	 * same reason as the admin limiter, a limited caller is answered 429 before its permission costs a statement. The tenant
+	 * numbers are appended after the existing chain (platform 8, 9, 10, 11, limiter 12, permission 13) because the two areas
+	 * are disjoint prefixes, so no request meets both and the relative order between them is irrelevant.
+	 */
+	static final int TENANT_USER_ORDER = 15;
 
 	private static final Logger log = LoggerFactory.getLogger(RateLimitConfig.class);
 
@@ -68,6 +75,15 @@ class RateLimitConfig {
 			FilterRegistrationBean<AdminRateLimitFilter> bean = new FilterRegistrationBean<>(
 					new AdminRateLimitFilter(registry, properties, hasher, failOpen));
 			bean.setOrder(ADMIN_USER_ORDER);
+			return bean;
+		}
+
+		@Bean
+		FilterRegistrationBean<TenantRateLimitFilter> tenantRateLimitFilter(RateLimiterRegistry registry,
+				RateLimitProperties properties, SubjectHasher hasher, FailOpenReporter failOpen) {
+			FilterRegistrationBean<TenantRateLimitFilter> bean = new FilterRegistrationBean<>(
+					new TenantRateLimitFilter(registry, properties, hasher, failOpen));
+			bean.setOrder(TENANT_USER_ORDER);
 			return bean;
 		}
 

@@ -30,6 +30,8 @@ public final class RequestSurfaces {
 	public static final String MERCHANT_PREFIX = "/api/v1/merchant";
 	public static final String WIDGET_PREFIX = "/api/v1/checkout";
 	public static final String WEBHOOKS_PREFIX = "/api/v1/webhooks";
+	/** The tenant portal; strict segment match like the merchant prefix, and disjoint from the admin {@code /api/v1/tenants}. */
+	public static final String TENANT_PREFIX = "/api/v1/tenant";
 	/** The very list the platform authentication filter protects (one place to add an admin area). */
 	public static final List<String> ADMIN_PREFIXES = PlatformAuthenticationFilter.PROTECTED_PREFIXES;
 
@@ -47,6 +49,8 @@ public final class RequestSurfaces {
 		WEBHOOKS,
 		/** The admin prefixes (platform bearer token). */
 		ADMIN,
+		/** {@code /api/v1/tenant/**}: the tenant portal (tenant bearer token). */
+		TENANT,
 		/** A malformed percent escape: protected by every authentication filter. */
 		MALFORMED,
 		/** Health, docs: never limited. */
@@ -73,6 +77,11 @@ public final class RequestSurfaces {
 		}
 		if (RequestPaths.isUnder(request, WEBHOOKS_PREFIX)) {
 			return Surface.WEBHOOKS;
+		}
+		// Strict segment match, exactly the rule of TenantAuthenticationFilter.appliesTo: /api/v1/tenant must not swallow the
+		// admin prefix /api/v1/tenants (nor the other way round), so it is tested with isUnder, never isUnderOrPrefixedBy.
+		if (RequestPaths.isUnder(request, TENANT_PREFIX)) {
+			return Surface.TENANT;
 		}
 		for (String prefix : ADMIN_PREFIXES) {
 			if (RequestPaths.isUnderOrPrefixedBy(request, prefix)) {
