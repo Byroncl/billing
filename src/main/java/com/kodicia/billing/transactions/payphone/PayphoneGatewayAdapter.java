@@ -88,10 +88,23 @@ public class PayphoneGatewayAdapter implements PaymentGatewayAdapter {
 				.minAmount(new BigDecimal("0.01")).build();
 	}
 
-	/** Derived from {@link #capabilities()}; the on-demand interval stays the Payphone property. */
+	/**
+	 * Derived from {@link #capabilities()}; the on-demand interval and the maximum queue wait (a queue policy, not part of the
+	 * capability document) are the Payphone properties.
+	 */
 	@Override
 	public GatewayRateLimits rateLimits() {
-		return GatewayRateLimits.from(capabilities(), properties.onDemandInterval());
+		return GatewayRateLimits.from(capabilities(), properties.onDemandInterval(), properties.maxQueueWait());
+	}
+
+	/**
+	 * HTTP 429 from Payphone (a {@link PayphoneException} flagged by the client) is the provider's rate limit: transient for the
+	 * shared code. The shared {@link com.kodicia.billing.transactions.adapter.ProviderRateLimitedException} is recognized too.
+	 */
+	@Override
+	public boolean isRateLimited(RuntimeException failure) {
+		return PaymentGatewayAdapter.super.isRateLimited(failure)
+				|| (failure instanceof PayphoneException p && p.isRateLimited());
 	}
 
 	/** Payphone links are not charged by the server: this adapter only supports the LINK flow. */

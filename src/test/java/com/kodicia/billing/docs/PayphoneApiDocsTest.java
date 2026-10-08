@@ -42,7 +42,7 @@ class PayphoneApiDocsTest {
 	void payResponseSchemaDocumentsTheOptionalAction() throws Exception {
 		JsonNode doc = widget();
 		JsonNode props = doc.at("/components/schemas/PaymentResponse/properties");
-		assertThat(names(props)).containsExactlyInAnyOrder("transactionPublicId", "status", "action");
+		assertThat(names(props)).containsExactlyInAnyOrder("transactionPublicId", "status", "action", "phase", "queue");
 		assertThat(props.at("/action/description").asString()).contains("OPEN_URL");
 		assertThat(doc.at("/components/schemas/PaymentResponse/required").toString()).doesNotContain("action");
 	}
@@ -60,7 +60,7 @@ class PayphoneApiDocsTest {
 	void resultSchemaDocumentsTheActionAndTheOperationExplainsIt() throws Exception {
 		JsonNode doc = widget();
 		assertThat(names(doc.at("/components/schemas/CheckoutResultResponse/properties")))
-				.containsExactlyInAnyOrder("sessionStatus", "paymentStatus", "completedAt", "action");
+				.containsExactlyInAnyOrder("sessionStatus", "paymentStatus", "completedAt", "action", "phase", "queue");
 		String description = doc.at(RESULT + "/description").asString();
 		assertThat(description).contains("action").contains("OPEN_URL").containsIgnoringCase("new window");
 		assertThat(description).containsIgnoringCase("iframe");

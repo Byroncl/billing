@@ -169,6 +169,32 @@ public class OutboxJob {
 		return false;
 	}
 
+	/**
+	 * Records a DEFERRAL: the job waits {@code delay} and is tried again, but this is NOT a failed attempt: {@code attempts} (and
+	 * so any schedule that depends on it) is unchanged, the deadline is unchanged, only {@code next_attempt_at} moves (clamped to
+	 * the deadline, which still ends the job exactly as for a failed attempt). A job WITHOUT a deadline has nothing to stop a
+	 * deferral from repeating forever, so for it a deferral counts as a failed attempt ({@link #recordFailure}).
+	 *
+	 * @return true when the job is now DEAD
+	 */
+	public boolean recordDeferral(Instant now, String reason, Duration delay) {
+		if (deadlineAt == null) {
+			return recordFailure(now, reason, delay);
+		}
+		require(OutboxStatus.PROCESSING);
+		this.lastError = truncate(reason);
+		this.lockedAt = null;
+		this.updatedAt = now;
+		if (!now.isBefore(deadlineAt)) {
+			this.status = OutboxStatus.DEAD;
+			return true;
+		}
+		this.status = OutboxStatus.PENDING;
+		Instant next = now.plus(delay);
+		this.nextAttemptAt = next.isAfter(deadlineAt) ? deadlineAt : next;
+		return false;
+	}
+
 	/** PROCESSING -> PENDING after a stale lock: attempts unchanged, flagged doubtful, due immediately. */
 	public void requeueStale(Instant now) {
 		require(OutboxStatus.PROCESSING);

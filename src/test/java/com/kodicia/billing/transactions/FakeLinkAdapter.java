@@ -4,6 +4,7 @@ import com.kodicia.billing.transactions.adapter.ChargeQuery;
 import com.kodicia.billing.transactions.adapter.ChargeRequest;
 import com.kodicia.billing.transactions.adapter.ChargeResult;
 import com.kodicia.billing.transactions.adapter.GatewayFlow;
+import com.kodicia.billing.transactions.adapter.GatewayRateLimits;
 import com.kodicia.billing.transactions.adapter.InitiationRequest;
 import com.kodicia.billing.transactions.adapter.InitiationResult;
 import com.kodicia.billing.transactions.adapter.PaymentGatewayAdapter;
@@ -29,6 +30,8 @@ class FakeLinkAdapter implements PaymentGatewayAdapter {
 	final List<Boolean> initiationTransactionActive = new ArrayList<>();
 	final List<Boolean> queryTransactionActive = new ArrayList<>();
 	final List<ChargeQuery> queries = new ArrayList<>();
+	/** The limits this fake declares; null (the default) keeps the derived ones: no budget at all. */
+	volatile GatewayRateLimits limits;
 	/** Evaluated inside {@link #initiate}: lets a test observe the database at that moment. */
 	volatile Runnable duringInitiation = () -> {
 	};
@@ -63,7 +66,14 @@ class FakeLinkAdapter implements PaymentGatewayAdapter {
 		return lookup.apply(query);
 	}
 
+	@Override
+	public GatewayRateLimits rateLimits() {
+		GatewayRateLimits declared = limits;
+		return declared != null ? declared : PaymentGatewayAdapter.super.rateLimits();
+	}
+
 	void reset() {
+		limits = null;
 		initiation = r -> new InitiationResult("https://payp.page.link/fake", Instant.now().plus(Duration.ofHours(1)),
 				null);
 		lookup = q -> Optional.empty();

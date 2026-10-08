@@ -31,6 +31,25 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long>,
 	boolean existsByGatewayClientRef(String gatewayClientRef);
 
 	/**
+	 * How many transactions of the gateway are ahead of a queued one: QUEUED, with an earlier slot or the same slot and a smaller
+	 * id (strict first come, first served). One count statement served by {@code idx_transactions_queue_position}.
+	 */
+	@Query("select count(t) from Transaction t where t.tenantGatewayId = :gatewayId and t.status = :queued "
+			+ "and (t.linkSlotAt < :slot or (t.linkSlotAt = :slot and t.id < :id))")
+	long countQueuedAhead(@Param("gatewayId") Long gatewayId, @Param("queued") TransactionStatus queued,
+			@Param("slot") Instant slot, @Param("id") Long id);
+
+	/**
+	 * Moves the slot of a transaction that is still QUEUED (its link creation was rate limited by the provider and is retried
+	 * later). A repository update on purpose: {@code link_slot_at} is not updatable through the entity, which has no mutator for
+	 * it. Returns 0 when the transaction is no longer QUEUED (it was finalized meanwhile): nothing changes then.
+	 */
+	@org.springframework.transaction.annotation.Transactional
+	@Modifying(flushAutomatically = true)
+	@Query("update Transaction t set t.linkSlotAt = :slot where t.id = :id and t.status = :queued")
+	int updateQueuedLinkSlot(@Param("id") Long id, @Param("slot") Instant slot, @Param("queued") TransactionStatus queued);
+
+	/**
 	 * Atomically claims the right to run an on-demand status check: stamps {@code last_checked_at = now} only when it was
 	 * never set or is not after {@code notAfter}. Of any number of concurrent callers exactly one gets 1.
 	 */

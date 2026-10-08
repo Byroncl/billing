@@ -10,6 +10,7 @@ import com.kodicia.billing.transactions.domain.InvalidIdempotencyKeyException;
 import com.kodicia.billing.transactions.domain.InvalidMetadataException;
 import com.kodicia.billing.transactions.domain.LimitExceededException;
 import com.kodicia.billing.transactions.domain.PaymentLinkUnavailableException;
+import com.kodicia.billing.transactions.domain.ProviderBusyException;
 import com.kodicia.billing.transactions.domain.TransactionNotFoundException;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpHeaders;
@@ -71,6 +72,18 @@ public class TransactionsExceptionHandler {
 		return ResponseEntity.status(HttpStatus.BAD_GATEWAY).header(HttpHeaders.RETRY_AFTER, "10")
 				.contentType(MediaType.APPLICATION_PROBLEM_JSON)
 				.body(ProblemDetail.forStatusAndDetail(HttpStatus.BAD_GATEWAY, PaymentLinkUnavailableException.MESSAGE));
+	}
+
+	/**
+	 * The link queue of the payment provider account is too long: fixed sentence, {@code Retry-After} with the wait rounded up (at
+	 * most a documented maximum). Nothing was created and the checkout session is still open, so the customer can retry.
+	 */
+	@ExceptionHandler(ProviderBusyException.class)
+	ResponseEntity<ProblemDetail> handleProviderBusy(ProviderBusyException ex) {
+		return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+				.header(HttpHeaders.RETRY_AFTER, String.valueOf(ex.retryAfterSeconds()))
+				.contentType(MediaType.APPLICATION_PROBLEM_JSON)
+				.body(ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, ProviderBusyException.MESSAGE));
 	}
 
 	@ExceptionHandler(IdempotencyKeyReusedException.class)

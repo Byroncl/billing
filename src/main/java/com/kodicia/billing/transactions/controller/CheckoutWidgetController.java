@@ -51,7 +51,12 @@ public class CheckoutWidgetController {
 					+ "**`action` (link gateways such as Payphone):** while the payment is `AWAITING_PAYMENT` (link ready) and its link has not expired the response "
 					+ "carries `action` = `{type: OPEN_URL, url, expiresAt}` so the widget can reopen the payment page in a new window "
 					+ "(never in an iframe); it is absent otherwise. While `AWAITING_PAYMENT`, this call also checks the payment with the provider "
-					+ "server to server (at most once every 3 seconds per payment), so the outcome shows up quickly.\n\n"
+					+ "server to server (at most once every 3 seconds per payment), so the outcome shows up quickly. That check is best effort: when the provider's status-query budget for the merchant's account "
+					+ "is exhausted (or the provider answers that it is being asked too often) the check is skipped, there is no error and the answer is unchanged; the server verifies the payment in the background anyway.\n\n"
+					+ "**`phase` and `queue` (link gateways with a rate budget, such as Payphone):** while the payment waits for its turn to create the payment link the payment status is `QUEUED`, "
+					+ "`phase` is `QUEUED`, `action` is absent and `queue` = `{position, estimatedWaitSeconds}` (`position` 1 is next; the estimate is the seconds until the link is created, rounded up). "
+					+ "Keep polling: once the link is created `phase` is `AWAITING_PAYMENT` and `action` appears. `phase` and `queue` are absent in every other state, so a widget that ignores them keeps working. "
+					+ "A queued payment is not checked with the provider (there is no link yet).\n\n"
 					+ "Unlike the other widget operations this one also accepts the token of a COMPLETED session, but only "
 					+ "for a limited time after payment (30 minutes by default); afterwards it answers 410 like the rest. "
 					+ "Expired and cancelled sessions answer 410.\n\n"
@@ -69,9 +74,19 @@ public class CheckoutWidgetController {
 			+ "The widget must open `url` in a NEW window or tab (the payment page cannot be shown inside an iframe) and show a "
 			+ "waiting screen while it polls `/result`. If the provider cannot create the link the transaction is failed, the "
 			+ "tenant webhook `transaction.failed` is sent and this operation answers 502 with `Retry-After`: the tenant creates a "
-			+ "new session to retry. Server-charged gateways return no `action`.")
+			+ "new session to retry. Server-charged gateways return no `action`.\n\n"
+			+ "**Queue (gateways with a rate budget, such as Payphone):** when the provider account is at its per-minute budget the link is not created right away: "
+			+ "the answer is still `PENDING` but carries `phase` = `QUEUED` and `queue` = `{position, estimatedWaitSeconds}` and no `action`; "
+			+ "show \"queued, N ahead, about X seconds\" and keep polling `/result`, which shows `action` once the link is created. "
+			+ "If the queue is too long (the wait would exceed the provider maximum) this operation answers 503 with a fixed message and `Retry-After`; nothing is created and the "
+			+ "checkout session stays open, so the same session can be paid again after that many seconds. "
+			+ "If the provider itself answers the link request with a rate limit (HTTP 429) the payment is queued the same way (`phase` = `QUEUED`, about 30 seconds, retried with a growing wait) instead of failing: "
+			+ "a provider rate limit never produces the 502 above and never fails the payment by itself.")
 	public PaymentResponse pay() {
 		PayCheckoutSession.Result result = payCheckoutSession.execute(CheckoutContext.require().id());
+		if (result.queue() != null) {
+			return PaymentResponse.queued(result.transaction(), result.queue());
+		}
 		return PaymentResponse.from(result.transaction(), result.action());
 	}
 }

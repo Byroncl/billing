@@ -58,6 +58,17 @@ public class OutboxService {
 	}
 
 	/**
+	 * Like {@link #enqueue(String, Long, Map, int, Duration, Instant)} for a job whose first attempt is due at the exact instant
+	 * {@code firstAttemptAt} (for example the slot of the link creation queue) instead of after a delay measured from now.
+	 */
+	@Transactional
+	public OutboxJob enqueueAt(String type, Long aggregateId, Map<String, Object> payload, int maxAttempts,
+			Instant firstAttemptAt, Instant deadlineAt) {
+		return jobs.saveAndFlush(OutboxJob.create(type, aggregateId, payload, maxAttempts, clock.instant(),
+				firstAttemptAt, deadlineAt));
+	}
+
+	/**
 	 * Withdraws the job of (type, aggregate) when it is still PENDING (not claimed). Joins the caller's transaction.
 	 *
 	 * @return true when a pending job was cancelled; false when there is none or a worker already took it
@@ -113,7 +124,10 @@ public class OutboxService {
 			case SKIPPED -> job.markSkipped(now);
 			case RETRY -> {
 				Duration delay = outcome.delay() != null ? outcome.delay() : backoff.delayFor(job.getAttempts() + 1);
-				if (job.recordFailure(now, outcome.reason(), delay)) {
+				// A deferral is a wait, not a failed attempt: it keeps the attempts counter (see OutboxJob#recordDeferral).
+				boolean ended = outcome.deferral() ? job.recordDeferral(now, outcome.reason(), delay)
+						: job.recordFailure(now, outcome.reason(), delay);
+				if (ended) {
 					onExhausted.accept(job);
 				}
 			}

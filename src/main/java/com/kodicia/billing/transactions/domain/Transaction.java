@@ -84,6 +84,13 @@ public class Transaction {
 	@Column(name = "last_checked_at", insertable = false, updatable = false)
 	private Instant lastCheckedAt;
 
+	/**
+	 * The instant the payment link of a QUEUED transaction is due (the slot reserved for it in the link creation queue); null
+	 * for a transaction that was never queued. Set only when the transaction is created ({@link #create}).
+	 */
+	@Column(name = "link_slot_at", updatable = false)
+	private Instant linkSlotAt;
+
 	@Column(name = "created_at", nullable = false, updatable = false)
 	private Instant createdAt;
 
@@ -112,6 +119,18 @@ public class Transaction {
 		t.status = TransactionStatus.PENDING;
 		t.createdAt = now;
 		t.updatedAt = now;
+		return t;
+	}
+
+	/**
+	 * Creates a PENDING transaction that waits for a slot of the link creation queue: like {@link #create} and it remembers the
+	 * slot, the instant its payment link is due.
+	 */
+	public static Transaction create(Long tenantId, Long tenantGatewayId, Long checkoutSessionId, String externalId,
+			BigDecimal amount, String description, Map<String, Object> metadata, Instant now, Instant linkSlotAt) {
+		Transaction t = create(tenantId, tenantGatewayId, checkoutSessionId, externalId, amount, description, metadata,
+				now);
+		t.linkSlotAt = linkSlotAt;
 		return t;
 	}
 
@@ -166,6 +185,10 @@ public class Transaction {
 
 	public Instant getLastCheckedAt() {
 		return lastCheckedAt;
+	}
+
+	public Instant getLinkSlotAt() {
+		return linkSlotAt;
 	}
 
 	public Long getId() {

@@ -109,7 +109,13 @@ class ProblemResponsesCustomizer implements OpenApiCustomizer {
 			}
 		}
 		// Every documented operation reads the database (auth filters included), so each can answer the outage 503.
-		codes.put("503", "The service is temporarily unavailable. Please retry.");
+		if ("widget".equals(group) && path.endsWith("/pay")) {
+			codes.put("503", "The service is temporarily unavailable, or the payment provider is busy (its link queue is full): "
+					+ "nothing was created and the checkout session stays open. Please retry the same session after `Retry-After` seconds.");
+		}
+		else {
+			codes.put("503", "The service is temporarily unavailable. Please retry.");
+		}
 		return codes;
 	}
 

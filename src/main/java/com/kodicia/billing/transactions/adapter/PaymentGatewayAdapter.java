@@ -80,13 +80,27 @@ public interface PaymentGatewayAdapter {
 	}
 
 	/**
-	 * The limits of this provider's API, read by the shared code (today only the on-demand check interval is applied;
-	 * the per-minute counters are declared for the rate-limit queue). DERIVED from {@link #capabilities()}
-	 * (LINK_PAYMENT {@code linksPerMinute}, STATUS_QUERY {@code maxPerMinute}; 0 = unlimited) with the default 3 s
-	 * on-demand interval, which is not part of the document: override this method to change the interval.
+	 * The limits of this provider's API, read by the shared code: the on-demand check interval and, for LINK adapters, the
+	 * link creation queue (the {@code linksPerMinute} budget spaces link creations; a wait over {@code maxQueueWait} is refused;
+	 * 0 = unlimited keeps the immediate link creation and no queue at all). {@code statusQueriesPerMinute} is the status-query
+	 * budget: every {@link #queryStatus} the shared code makes for a LINK transaction (the VERIFY job and the on-demand check of the
+	 * result endpoint) first takes a token of a per-gateway bucket refilled at that rate (burst: 5 or the budget when smaller); with
+	 * none the on-demand check is skipped and the VERIFY job is deferred (0 = unlimited: no bucket, nothing touched). DERIVED from {@link #capabilities()} (LINK_PAYMENT {@code linksPerMinute}, STATUS_QUERY {@code maxPerMinute};
+	 * 0 = unlimited) with the default 3 s on-demand interval and the default queue wait, which are not part of the
+	 * document: override this method to change them.
 	 */
 	default GatewayRateLimits rateLimits() {
 		return GatewayRateLimits.from(capabilities(), GatewayRateLimits.DEFAULT_ON_DEMAND_INTERVAL);
+	}
+
+	/**
+	 * Whether {@code failure}, thrown by this adapter's {@link #initiate} or {@link #queryStatus}, means the provider rate limited
+	 * us (for example HTTP 429). The shared code treats such a failure as TRANSIENT, never as a result and never as a reason to
+	 * fail a transaction: link creation backs off (the transaction stays QUEUED), a status query is retried later. The default
+	 * recognizes {@link ProviderRateLimitedException}; an adapter with its own exception type overrides this to classify it.
+	 */
+	default boolean isRateLimited(RuntimeException failure) {
+		return failure instanceof ProviderRateLimitedException;
 	}
 
 	/** How long a link created by {@link #initiate} stays valid (LINK adapters only). */

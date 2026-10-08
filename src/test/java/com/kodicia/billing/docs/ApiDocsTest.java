@@ -147,7 +147,7 @@ class ApiDocsTest {
 		JsonNode props = widget.at("/components/schemas/CheckoutResultResponse/properties");
 		List<String> names = new ArrayList<>();
 		props.propertyNames().forEach(names::add);
-		assertThat(names).containsExactlyInAnyOrder("sessionStatus", "paymentStatus", "completedAt", "action");
+		assertThat(names).containsExactlyInAnyOrder("sessionStatus", "paymentStatus", "completedAt", "action", "phase", "queue");
 		assertThat(doc("merchant").toString()).doesNotContain("CheckoutResultResponse");
 	}
 

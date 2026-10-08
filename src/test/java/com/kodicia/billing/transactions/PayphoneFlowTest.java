@@ -18,11 +18,18 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.ResultActions;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-/** Payphone payment-link flow over the real stack with a fake Payphone server (rolled back per test). */
+/**
+ * Payphone payment-link flow over the real stack with a fake Payphone server (rolled back per test). The status-query budget is
+ * switched off here ({@code status-per-minute=0}, unlimited): several tests run many checks of one gateway within milliseconds of the
+ * real clock to look at the VERIFY schedule or the failure handling, which is a different subject from the budget (that has its own
+ * tests: {@link StatusBudgetTest}).
+ */
+@TestPropertySource(properties = "kodicia.gateways.payphone.status-per-minute=0")
 public class PayphoneFlowTest extends PayphoneTestSupport {
 
 	@Autowired
@@ -406,7 +413,7 @@ public class PayphoneFlowTest extends PayphoneTestSupport {
 				.andExpect(jsonPath("$.action.url").value("https://payp.page.link/aYu55"));
 		assertThat(body(r).get("action").get("expiresAt").asString()).isNotBlank();
 		assertThat(body(r).propertyNames())
-				.containsExactlyInAnyOrder("sessionStatus", "paymentStatus", "completedAt", "action");
+				.containsExactlyInAnyOrder("sessionStatus", "paymentStatus", "completedAt", "action", "phase");
 		assertThat(PAYPHONE.saleRequests()).as("first poll checks").hasSize(1);
 
 		result(s.token()).andExpect(status().isOk());

@@ -116,7 +116,9 @@ public class PayphoneApi {
 					status, what);
 			return new PayphoneException("Payphone rejected the credentials (HTTP " + status + ")", true);
 		}
-		return new PayphoneException("Payphone answered the " + what + " with HTTP " + status);
+		// HTTP 429 is Payphone's rate limit (the docs name no other signal and no message): flagged, with the same fixed text as
+		// any other status; the shared code treats it as transient and logs it once per window without any provider text.
+		return new PayphoneException("Payphone answered the " + what + " with HTTP " + status, false, status == 429);
 	}
 
 	private static SaleStatus parseSale(String body) {
