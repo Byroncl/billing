@@ -11,6 +11,9 @@ import com.kodicia.billing.transactions.FakeWebhookInfra.FakeWebhookSender;
 import com.kodicia.billing.transactions.domain.Transaction;
 import com.kodicia.billing.transactions.domain.TransactionStatus;
 import com.kodicia.billing.transactions.service.GatewayResolver;
+import com.kodicia.billing.transactions.webhook.DeliveryAttempt;
+import com.kodicia.billing.transactions.webhook.DeliveryOutcome;
+import com.kodicia.billing.transactions.webhook.WebhookDeliveryLog;
 import com.kodicia.billing.transactions.webhook.WebhookJobHandler;
 import com.kodicia.billing.transactions.webhook.WebhookProperties;
 import com.kodicia.billing.transactions.webhook.WebhookRequest;
@@ -21,6 +24,7 @@ import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -53,17 +57,21 @@ class WebhookJobHandlerTest extends TransactionsTestSupport {
 	private final MutableClock clock = new MutableClock(Instant.parse("2026-03-04T05:06:07Z"));
 	private final JsonMapper json = JsonMapper.builder().build();
 	private WebhookJobHandler handler;
+	private final List<DeliveryAttempt> attempts = new ArrayList<>();
+	private WebhookDeliveryLog log = attempts::add;
 
 	@BeforeEach
 	void setUp() {
 		resolver.reset();
 		sender.reset();
+		attempts.clear();
+		log = attempts::add;
 		handler = handler(WebhookProperties.defaults());
 	}
 
 	private WebhookJobHandler handler(WebhookProperties props) {
 		return new WebhookJobHandler(transactions, settingsRepository, gatewayResolver, cipher, resolver, sender,
-				props, clock);
+				props, clock, log);
 	}
 
 	private Merchant configured(String url, String secret) {
@@ -92,6 +100,115 @@ class WebhookJobHandlerTest extends TransactionsTestSupport {
 		Mac mac = Mac.getInstance("HmacSHA256");
 		mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
 		return java.util.HexFormat.of().formatHex(mac.doFinal(data.getBytes(StandardCharsets.UTF_8)));
+	}
+
+	// ---------------- the delivery log: one entry per attempt, a fixed outcome, nothing else ----------------
+
+	@Test
+	void everyOutcomeIsLoggedOncePerAttemptWithItsFixedOutcomeAndStatusLineOnly() {
+		Merchant m = configured(URL, SECRET);
+		Transaction t = finalTransaction(m, TransactionStatus.APPROVED);
+		String eventId = UUID.randomUUID().toString();
+		OutboxJob job = job(t, eventId);
+
+		sender.behaviour = r -> WebhookSendResult.response(200);
+		handler.handle(job);
+		sender.behaviour = r -> WebhookSendResult.response(503);
+		handler.handle(job);
+		sender.behaviour = r -> WebhookSendResult.timeout();
+		handler.handle(job);
+		sender.behaviour = r -> WebhookSendResult.connectionError();
+		handler.handle(job);
+		resolver.behaviour = host -> List.of(FakeWebhookInfra.ip("10.0.0.7"));
+		handler.handle(job);
+
+		assertThat(attempts).extracting(DeliveryAttempt::outcome).containsExactly(DeliveryOutcome.OK,
+				DeliveryOutcome.HTTP_ERROR, DeliveryOutcome.TIMEOUT, DeliveryOutcome.CONNECTION_ERROR,
+				DeliveryOutcome.BLOCKED_ADDRESS);
+		assertThat(attempts).extracting(DeliveryAttempt::httpStatus).containsExactly(200, 503, null, null, null);
+		assertThat(attempts).allSatisfy(a -> {
+			assertThat(a.transactionId()).isEqualTo(t.getId());
+			assertThat(a.eventId()).isEqualTo(UUID.fromString(eventId));
+			assertThat(a.eventType()).isEqualTo("transaction.approved");
+			assertThat(a.durationMs()).isGreaterThanOrEqualTo(0);
+			assertThat(a.occurredAt()).isEqualTo(clock.instant());
+		});
+	}
+
+	@Test
+	void aMissingUrlIsLoggedAsSkippedNoUrl() {
+		Transaction t = finalTransaction(configured(null, SECRET), TransactionStatus.DECLINED);
+		handler.handle(job(t));
+		assertThat(attempts).hasSize(1);
+		assertThat(attempts.get(0).outcome()).isEqualTo(DeliveryOutcome.SKIPPED_NO_URL);
+		assertThat(attempts.get(0).eventType()).isEqualTo("transaction.declined");
+		assertThat(attempts.get(0).httpStatus()).isNull();
+		assertThat(sender.requests).isEmpty();
+	}
+
+	@Test
+	void aMissingSecretIsLoggedAsSkippedNoSecret() {
+		Transaction t = finalTransaction(configured(URL, null), TransactionStatus.FAILED);
+		handler.handle(job(t));
+		assertThat(attempts).extracting(DeliveryAttempt::outcome).containsExactly(DeliveryOutcome.SKIPPED_NO_SECRET);
+		assertThat(attempts.get(0).eventType()).isEqualTo("transaction.failed");
+		assertThat(sender.requests).isEmpty();
+	}
+
+	@Test
+	void aSecretThatCannotBeDecryptedIsLoggedAsSecretUnavailable() {
+		Merchant broken = configured(URL, SECRET);
+		var stored = settingsRepository.findByTenantId(broken.tenant().getId()).orElseThrow();
+		stored.rotateWebhookSecret("not-a-valid-ciphertext");
+		settingsRepository.saveAndFlush(stored);
+		Transaction t = finalTransaction(broken, TransactionStatus.CANCELED);
+		handler.handle(job(t));
+		assertThat(attempts).extracting(DeliveryAttempt::outcome).containsExactly(DeliveryOutcome.SECRET_UNAVAILABLE);
+		assertThat(attempts.get(0).eventType()).isEqualTo("transaction.canceled");
+		assertThat(sender.requests).isEmpty();
+	}
+
+	@Test
+	void decisionsWithoutAnOutcomeOfTheListAreNotLogged() {
+		Merchant m = configured(URL, SECRET);
+		// no transaction, a transaction that is not final yet, and an unusable payload
+		handler.handle(OutboxJob.create("WEBHOOK", 987654321L, Map.of("eventId", UUID.randomUUID().toString(), "type",
+				"transaction.approved", "createdAt", "2026-03-04T05:00:00Z"), 8, clock.instant()));
+		Transaction pending = finalTransaction(m, TransactionStatus.PENDING);
+		handler.handle(OutboxJob.create("WEBHOOK", pending.getId(), Map.of("eventId", UUID.randomUUID().toString(), "type",
+				"transaction.approved", "createdAt", "2026-03-04T05:00:00Z"), 8, clock.instant()));
+		handler.handle(OutboxJob.create("WEBHOOK", pending.getId(), Map.of("eventId", "x"), 8, clock.instant()));
+		assertThat(attempts).isEmpty();
+	}
+
+	@Test
+	void aLogEntryHasNoRoomForAUrlHeadersBodySignatureOrSecret() {
+		assertThat(java.util.Arrays.stream(DeliveryAttempt.class.getRecordComponents()).map(c -> c.getName()))
+				.containsExactly("transactionId", "eventId", "eventType", "outcome", "httpStatus", "durationMs", "occurredAt");
+		assertThat(DeliveryOutcome.values()).extracting(Enum::name).containsExactly("OK", "HTTP_ERROR", "TIMEOUT",
+				"CONNECTION_ERROR", "BLOCKED_ADDRESS", "SKIPPED_NO_URL", "SKIPPED_NO_SECRET", "SECRET_UNAVAILABLE");
+		Merchant m = configured(URL, SECRET);
+		Transaction t = finalTransaction(m, TransactionStatus.APPROVED);
+		sender.behaviour = r -> WebhookSendResult.response(500);
+		handler.handle(job(t));
+		assertThat(attempts.toString()).doesNotContain(SECRET).doesNotContain("very-private-token")
+				.doesNotContain("hooks.example.com").doesNotContain("Kodicia-Signature").doesNotContain("v1=");
+	}
+
+	@Test
+	void aLogThatFailsNeverChangesTheOutcomeOfTheDelivery() {
+		Merchant m = configured(URL, SECRET);
+		Transaction t = finalTransaction(m, TransactionStatus.APPROVED);
+		log = a -> {
+			throw new IllegalStateException("boom " + SECRET + " " + URL);
+		};
+		handler = handler(WebhookProperties.defaults());
+
+		sender.behaviour = r -> WebhookSendResult.response(200);
+		assertThat(handler.handle(job(t)).kind()).isEqualTo(JobOutcome.Kind.DONE);
+		sender.behaviour = r -> WebhookSendResult.response(503);
+		assertThat(handler.handle(job(t))).isEqualTo(JobOutcome.retry("HTTP_503"));
+		assertThat(sender.requests).as("each decision still sent exactly once").hasSize(2);
 	}
 
 	@Test
@@ -176,6 +293,92 @@ class WebhookJobHandlerTest extends TransactionsTestSupport {
 		String expected = "t=" + t0 + ",v1=" + hmacHex(SECRET, t0 + "." + new String(request.body(), StandardCharsets.UTF_8));
 		assertThat(h.get("Kodicia-Signature")).as("independent HMAC over t.rawBody").isEqualTo(expected);
 		assertThat(WebhookSigner.verify(SECRET, h.get("Kodicia-Signature"), request.body())).isTrue();
+		assertThat(h.keySet()).as("a first delivery carries exactly the four signed-contract headers (T38b: no redelivery header)")
+				.containsExactlyInAnyOrder("Content-Type", "User-Agent", "Kodicia-Event-Id", "Kodicia-Signature");
+	}
+
+	/** A delivery log that records into {@link #attempts} and answers {@code previous} to "was there an attempt before?". */
+	private WebhookDeliveryLog logWith(boolean previous) {
+		return new WebhookDeliveryLog() {
+			@Override
+			public void record(DeliveryAttempt attempt) {
+				attempts.add(attempt);
+			}
+
+			@Override
+			public boolean hasPreviousAttempt(Long transactionId) {
+				return previous;
+			}
+		};
+	}
+
+	@Test
+	void theRedeliveryHeaderIsSentOnlyWhenTheLogShowsAPreviousAttemptAndTheSignatureStillVerifies() throws Exception {
+		Merchant m = configured(URL, SECRET);
+		Transaction t = finalTransaction(m, TransactionStatus.APPROVED);
+		String eventId = UUID.randomUUID().toString();
+
+		log = logWith(false);
+		handler(WebhookProperties.defaults()).handle(job(t, eventId));
+		log = logWith(true);
+		clock.advance(Duration.ofMinutes(5));
+		handler(WebhookProperties.defaults()).handle(job(t, eventId));
+
+		WebhookRequest first = sender.requests.get(0);
+		WebhookRequest second = sender.requests.get(1);
+		assertThat(first.headers()).doesNotContainKey("Kodicia-Redelivery");
+		assertThat(second.headers()).containsEntry("Kodicia-Redelivery", "true");
+		assertThat(second.headers().get("Kodicia-Event-Id")).isEqualTo(eventId);
+		long t1 = clock.instant().getEpochSecond();
+		assertThat(second.headers().get("Kodicia-Signature")).isEqualTo(
+				"t=" + t1 + ",v1=" + hmacHex(SECRET, t1 + "." + new String(second.body(), StandardCharsets.UTF_8)));
+		assertThat(WebhookSigner.verify(SECRET, second.headers().get("Kodicia-Signature"), second.body())).isTrue();
+		assertThat(second.headers().keySet()).containsExactlyInAnyOrder("Content-Type", "User-Agent", "Kodicia-Event-Id",
+				"Kodicia-Signature", "Kodicia-Redelivery");
+	}
+
+	@Test
+	void aLogThatCannotAnswerNeverBlocksTheDeliveryAndMeansNoHeader() {
+		Merchant m = configured(URL, SECRET);
+		Transaction t = finalTransaction(m, TransactionStatus.APPROVED);
+		log = new WebhookDeliveryLog() {
+			@Override
+			public void record(DeliveryAttempt attempt) {
+			}
+
+			@Override
+			public boolean hasPreviousAttempt(Long transactionId) {
+				throw new IllegalStateException("log unavailable " + URL);
+			}
+		};
+
+		JobOutcome outcome = handler(WebhookProperties.defaults()).handle(job(t));
+
+		assertThat(outcome.kind()).isEqualTo(JobOutcome.Kind.DONE);
+		assertThat(sender.requests.get(0).headers()).doesNotContainKey("Kodicia-Redelivery");
+	}
+
+	@Test
+	void decisionsThatSendNothingNeverAskTheLogAboutPreviousAttempts() {
+		Merchant m = configured(null, SECRET);
+		Transaction t = finalTransaction(m, TransactionStatus.APPROVED);
+		boolean[] asked = { false };
+		log = new WebhookDeliveryLog() {
+			@Override
+			public void record(DeliveryAttempt attempt) {
+			}
+
+			@Override
+			public boolean hasPreviousAttempt(Long transactionId) {
+				asked[0] = true;
+				return true;
+			}
+		};
+
+		handler(WebhookProperties.defaults()).handle(job(t));
+
+		assertThat(asked[0]).isFalse();
+		assertThat(sender.requests).isEmpty();
 	}
 
 	@Test

@@ -19,6 +19,9 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long>,
 
 	Optional<Transaction> findByPublicIdAndTenantId(UUID publicId, Long tenantId);
 
+	/** A transaction of any tenant (staff only: the merchant paths always use {@link #findByPublicIdAndTenantId}). */
+	Optional<Transaction> findByPublicId(UUID publicId);
+
 	/** The transaction created by paying a session (at most one: the column is unique). */
 	Optional<Transaction> findByCheckoutSessionId(Long checkoutSessionId);
 

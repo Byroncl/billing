@@ -28,9 +28,15 @@ switch_to_second_key
 rc2=0
 node "$E2E_DIR/driver.mjs" --phase 2 || rc2=$?
 
-if [[ $rc1 == 0 && $rc2 == 0 ]]; then
-  echo "E2E: all 9 scenarios passed"
+# Scenario 10 (bash and curl, T38b: support tools) runs last: it needs the platform login, which scenario 8 may have emptied
+# (it waits for the limiter and retries once), and it works the same with one or two encryption keys. It always runs; the exit
+# code is non-zero when any part fails.
+rc3=0
+bash "$E2E_DIR/scenario10-support-tools.sh" || rc3=$?
+
+if [[ $rc1 == 0 && $rc2 == 0 && $rc3 == 0 ]]; then
+  echo "E2E: all 10 scenarios passed"
   exit 0
 fi
-echo "E2E: FAILED (phase 1 exit code $rc1, phase 2 exit code $rc2)"
+echo "E2E: FAILED (phase 1 exit code $rc1, phase 2 exit code $rc2, scenario 10 exit code $rc3)"
 exit 1

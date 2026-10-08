@@ -26,7 +26,7 @@ Container names: `kodicia-e2e-db`, `kodicia-e2e-app`, `kodicia-e2e-payphone-fake
 ```
 bash dev-tools/e2e/up.sh        # check ports, generate .env.e2e, build, start, wait until healthy
 bash dev-tools/e2e/seed.sh      # tenant, settings, API key, PAYPHONE gateway (fake credentials), .session.json
-bash dev-tools/e2e/run-e2e.sh   # 9 scenarios, PASS/FAIL per line, exit code 1 on any FAIL (about 2 min; recreates the app container once)
+bash dev-tools/e2e/run-e2e.sh   # 10 scenarios (1 to 9 node, 10 bash), PASS/FAIL per line, exit code 1 on any FAIL (about 3 min; recreates the app container once)
 bash dev-tools/e2e/demo.sh      # optional: serve the widget demo page and print api-base, public key and a fresh token
 bash dev-tools/e2e/down.sh      # stop the demo, remove containers, network, volume and generated files
 ```
@@ -101,7 +101,7 @@ header must be sent) and a stub window.
    machine because the application sees one address) may still be empty, so the driver's own admin login (scenarios 7 and 8)
    waits the `Retry-After` seconds of a `429` (capped at 70 s) and retries ONCE. Scenario 8 has a longer time limit for that.
 
-9. EXTRA, encryption key rotation (T37b). Last on purpose: it needs the application restarted with a second key. It runs in
+9. EXTRA, encryption key rotation (T37b). It needs the application restarted with a second key, so it is split in two phases. It runs in
    two phases around the switch made by `run-e2e.sh` (see above). Phase 1 only checks the baseline (printed as a note, no PASS
    line of its own): `GET /api/v1/admin/crypto/status` shows the keyring `[k0]` with `k0` active and the three encrypted columns
    (`tenant_gateways.credentials_encrypted`, `tenant_settings.webhook_secret_encrypted`, `idempotency_keys.token_encrypted`)
@@ -117,6 +117,23 @@ header must be sent) and a stub window.
 
    Re-running `run-e2e.sh` on a stack that was already rotated: the env file already names the second key, so nothing is
    changed or restarted, scenario 9 finds nothing pending (the expected `422`), and still pays and checks the webhook.
+
+10. EXTRA, support tools (T38b), `scenario10-support-tools.sh` (bash and curl only, run by `run-e2e.sh` last, after scenario 9; it creates
+   its own two tenants, keys and a paid transaction through the real API, and reads the platform admin login from the env file;
+   the admin login waits once for the per-IP limiter that scenario 8 may have emptied). One payment is approved through the
+   fake; the tenant's webhook URL (`https://127.0.0.1:9/e2e-webhook`) is blocked by the SSRF guard, so the delivery log records
+   `BLOCKED_ADDRESS` attempts. It checks: the admin and merchant delivery views (fixed fields, no URL, no secret, one event id,
+   consecutive `attemptNo`); isolation (another tenant's key: 404 on both calls), scopes (a key without `webhooks:write`: 403),
+   credentials (no key or token: 401, an API key on the admin path: 401); a redelivery while the job is PENDING is a 409 with the
+   fixed sentence; the job is then ended DEAD by the real worker; merchant redelivery (202), admin retry, admin redelivery, up to
+   five accepted redeliveries in total and the sixth refused with the fixed limit sentence (merchant and admin); the audit trail
+   holds the staff actions only (2 accepted and 2 refused redeliveries for the transaction plus the retry), never the merchant's.
+   ONE database write is a test aid: `UPDATE outbox_jobs SET attempts = max_attempts - 1, next_attempt_at = now()` on the
+   transaction's PENDING webhook job (through `docker compose exec db psql`), so the worker makes the last attempt and ends the job
+   DEAD in seconds instead of after about 32 hours of real backoff. The `Kodicia-Redelivery` header cannot be seen here (the
+   request is blocked before it is sent): it is covered by `WebhookRedeliveryCommittedTest` and `WebhookJobHandlerTest`.
+   To point the script at another throwaway stack set `E2E_PROJECT`, `E2E_COMPOSE_FILE`, `E2E_ENV_FILE`, `E2E_APP_PORT` and
+   `E2E_FAKE_PORT` (the defaults are this harness).
 
 ### E2E rate limits (T36a/T36b) in the stack
 
