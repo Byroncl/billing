@@ -267,7 +267,8 @@ public class MetricsFlowsTest extends PayphoneTestSupport {
 
 		String scrape = prom.scrape();
 		assertThat(scrape).contains("kodicia_transactions{").contains("kodicia_provider_calls_seconds_count{")
-				.contains("kodicia_webhook_deliveries_total{").contains("kodicia_login_failures_total{");
+				.contains("kodicia_webhook_deliveries_total{").contains("kodicia_login_failures_total{")
+				.contains("kodicia_ratelimit_requests_total{").contains("kodicia_login_lockouts_started_total ");
 		assertThat(scrape).doesNotContain(email).doesNotContain(SENTINEL_PASSWORD).doesNotContain(TOKEN)
 				.doesNotContain(STORE).doesNotContain(s.token()).doesNotContain(m.apiKey()).doesNotContain(m.publicKey())
 				.doesNotContain(m.tenant().getSlug()).doesNotContain(m.tenant().getName())
@@ -286,8 +287,15 @@ public class MetricsFlowsTest extends PayphoneTestSupport {
 			Matcher label = Pattern.compile("([a-zA-Z_][a-zA-Z0-9_]*)=\"").matcher(series.group(2));
 			while (label.find()) {
 				assertThat(label.group(1)).as(series.group(1)).isIn("status", "type", "gateway", "provider",
-						"operation", "outcome", "result", "kind", "le");
+						"operation", "outcome", "result", "kind", "le", "bucket");
 			}
+		}
+		// bucket values (rate limiter) come from the fixed bucket-name set only
+		Matcher bucket = Pattern.compile("kodicia_ratelimit_requests_total\\{bucket=\"([^\"]*)\"").matcher(scrape);
+		List<String> buckets = new java.util.ArrayList<>(com.kodicia.billing.ratelimit.RateLimitBuckets.ALL);
+		buckets.add(com.kodicia.billing.ratelimit.RateLimitBuckets.LOGIN_LOCKOUT);
+		while (bucket.find()) {
+			assertThat(bucket.group(1)).isIn(buckets);
 		}
 		assertThat(seen).isGreaterThan(10);
 	}

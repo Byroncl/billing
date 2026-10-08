@@ -21,11 +21,21 @@ groups:
       # Runbook: the readiness probe includes the database. Without a dedicated metric it is derived: the Hikari pool
       # has no connection at all (database unreachable) or callers are timing out waiting for one. Check the database
       # container, credentials, disk space; the app recovers by itself once the database is back.
+      # Why the timeout branch is gated on `idle == 0` and uses a 1 m window (T39d): `increase(timeouts[2m])` stays above
+      # zero for 2 minutes AFTER the last timeout, and requests that were already queued still time out for up to 30 s
+      # after the database is back, so the alert used to stay pending (or firing) about 2 to 2.5 minutes after recovery.
+      # A timeout only means "readiness is degraded" while the pool has no idle connection to hand out; the moment idle
+      # connections return the branch is false, so the alert resolves on the next evaluation (about 15 s). A real outage
+      # still fires: connections drop to 0 (first branch) and, for exhaustion, idle stays 0 while timeouts grow.
       - alert: KodiciaReadinessDegraded
         expr: |
           (sum by (pool) (hikaricp_connections{job="kodicia-billing"}) == 0)
           or
-          (sum by (pool) (increase(hikaricp_connections_timeout_total{job="kodicia-billing"}[2m])) > 0)
+          (
+            sum by (pool) (increase(hikaricp_connections_timeout_total{job="kodicia-billing"}[1m])) > 0
+            and on (pool)
+            sum by (pool) (hikaricp_connections_idle{job="kodicia-billing"}) == 0
+          )
         for: 2m
         labels: {severity: critical}
         annotations:
@@ -148,3 +158,40 @@ groups:
           summary: "Spike of failed logins"
           description: "{{ $value }} failed logins in the last 5 minutes."
           runbook: "Check which kind grows (dashboard), review the access logs by requestId, consider blocking at the proxy."
+
+  - name: kodicia-abuse-protection
+    rules:
+      # Runbook: one rate-limit bucket rejects more than 20% of the requests it sees, sustained for 10 minutes, with at
+      # least 30 requests in the 5-minute window (so a single noisy client on an idle system does not page anyone). The
+      # `bucket` label says WHERE: ip / login-ip (one address or a NAT), merchant-key / merchant-create-session (a merchant
+      # integration is hammering the API or the limits are too low for its real traffic), widget-* (checkout traffic),
+      # webhook-* (provider notifications), admin-user. Read the 429 rows in the access logs by requestId (addresses are
+      # not in metrics); raise the limit in kodicia.ratelimit.<bucket> only if the traffic is legitimate. The durable login
+      # lockout has its own alert (KodiciaLoginLockoutSpike) and is excluded here.
+      - alert: KodiciaRateLimitRejectionRatioHigh
+        expr: |
+          (
+            sum by (bucket) (rate(kodicia_ratelimit_requests_total{result="limited", bucket!="login-lockout"}[5m]))
+              / sum by (bucket) (rate(kodicia_ratelimit_requests_total{bucket!="login-lockout"}[5m])) > 0.20
+          )
+          and
+          (sum by (bucket) (increase(kodicia_ratelimit_requests_total{bucket!="login-lockout"}[5m])) >= 30)
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Rate-limit bucket {{ $labels.bucket }} is rejecting more than 20% of requests"
+          description: "Bucket {{ $labels.bucket }} answered 429 for {{ $value | humanizePercentage }} of its requests over 5 minutes (sustained 10 minutes)."
+          runbook: "Check the rate-limit rejection panels by bucket; read 429 access logs by requestId; raise kodicia.ratelimit.<bucket> only for legitimate traffic, otherwise block at the proxy."
+
+      # Runbook: many (account, address) pairs reached the failed-login threshold and were locked in 15 minutes: typical of
+      # credential stuffing or a broken client retrying a stale password. The counter has no labels (no e-mail or address).
+      # Check the login failure panel by kind and the login-lockout bucket; consider blocking at the proxy; legitimate
+      # users are only locked per pair and unlock by themselves (kodicia.ratelimit.lockout.duration).
+      - alert: KodiciaLoginLockoutSpike
+        expr: sum(increase(kodicia_login_lockouts_started_total[15m])) > 5
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "Spike of login lockouts"
+          description: "{{ $value | printf \"%.0f\" }} login lockouts started in the last 15 minutes."
+          runbook: "Check login failures by kind, review the access logs by requestId for /auth/*/login, consider blocking at the proxy; users unlock by themselves after the lock duration."

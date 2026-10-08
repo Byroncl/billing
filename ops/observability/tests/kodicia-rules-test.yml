@@ -1,0 +1,142 @@
+# Unit tests for ops/observability/rules/kodicia.yml (T39d). Offline, inside the pinned image:
+#   docker run --rm --network none --entrypoint promtool -v "$PWD/ops/observability:/o:ro" \
+#     prom/prometheus:v3.5.0 test rules /o/tests/kodicia-rules-test.yml
+rule_files:
+  - ../rules/kodicia.yml
+
+evaluation_interval: 15s
+
+tests:
+  # A real outage and a recovery: connections go to 0 at t=75s and come back at t=390s while queued requests keep
+  # timing out for another 30 s. The alert must fire after the `for` and RESOLVE on the first evaluation after recovery.
+  - interval: 15s
+    input_series:
+      - series: 'hikaricp_connections{job="kodicia-billing",pool="HikariPool-1"}'
+        values: '10x4 0x20 10x30'
+      - series: 'hikaricp_connections_idle{job="kodicia-billing",pool="HikariPool-1"}'
+        values: '10x4 0x20 10x30'
+      - series: 'hikaricp_connections_timeout_total{job="kodicia-billing",pool="HikariPool-1"}'
+        values: '0x4 0+1x22 22x28'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: KodiciaReadinessDegraded
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: KodiciaReadinessDegraded
+        exp_alerts:
+          - exp_labels: {severity: critical, pool: HikariPool-1}
+            exp_annotations:
+              summary: "Database connections unavailable (readiness probably DOWN)"
+              description: "Hikari pool HikariPool-1 has no connections or connection acquisition is timing out (derived from pool metrics, not from the readiness endpoint)."
+              runbook: "docker compose logs db --tail 100; docker compose exec db pg_isready; then curl the readiness probe from inside the app container."
+      - eval_time: 6m
+        alertname: KodiciaReadinessDegraded
+        exp_alerts:
+          - exp_labels: {severity: critical, pool: HikariPool-1}
+            exp_annotations:
+              summary: "Database connections unavailable (readiness probably DOWN)"
+              description: "Hikari pool HikariPool-1 has no connections or connection acquisition is timing out (derived from pool metrics, not from the readiness endpoint)."
+              runbook: "docker compose logs db --tail 100; docker compose exec db pg_isready; then curl the readiness probe from inside the app container."
+      # t=390s is the first sample with connections back; the timeout counter is still moving (late timeouts) until t=405s.
+      - eval_time: 6m30s
+        alertname: KodiciaReadinessDegraded
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: KodiciaReadinessDegraded
+        exp_alerts: []
+
+  # Pool exhaustion without an outage: connections exist but none is idle and callers time out.
+  - interval: 15s
+    input_series:
+      - series: 'hikaricp_connections{job="kodicia-billing",pool="HikariPool-1"}'
+        values: '10x60'
+      - series: 'hikaricp_connections_idle{job="kodicia-billing",pool="HikariPool-1"}'
+        values: '10x4 0x56'
+      - series: 'hikaricp_connections_timeout_total{job="kodicia-billing",pool="HikariPool-1"}'
+        values: '0x4 0+1x56'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: KodiciaReadinessDegraded
+        exp_alerts:
+          - exp_labels: {severity: critical, pool: HikariPool-1}
+            exp_annotations:
+              summary: "Database connections unavailable (readiness probably DOWN)"
+              description: "Hikari pool HikariPool-1 has no connections or connection acquisition is timing out (derived from pool metrics, not from the readiness endpoint)."
+              runbook: "docker compose logs db --tail 100; docker compose exec db pg_isready; then curl the readiness probe from inside the app container."
+
+  # An old timeout burst on a healthy pool (idle connections available) must not keep the alert alive.
+  - interval: 15s
+    input_series:
+      - series: 'hikaricp_connections{job="kodicia-billing",pool="HikariPool-1"}'
+        values: '10x60'
+      - series: 'hikaricp_connections_idle{job="kodicia-billing",pool="HikariPool-1"}'
+        values: '6x60'
+      - series: 'hikaricp_connections_timeout_total{job="kodicia-billing",pool="HikariPool-1"}'
+        values: '0x4 0+1x10 10x46'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: KodiciaReadinessDegraded
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: KodiciaReadinessDegraded
+        exp_alerts: []
+
+  # Sustained 429 ratio per bucket: merchant-key rejects 1 in 3 (fires after 10 m); ip rejects 1 in 21 (quiet);
+  # webhook-ip rejects half but only 20 requests per 5 m (below the minimum volume); login-lockout is excluded.
+  - interval: 15s
+    input_series:
+      - series: 'kodicia_ratelimit_requests_total{bucket="merchant-key",result="allowed",job="kodicia-billing"}'
+        values: '0+10x100'
+      - series: 'kodicia_ratelimit_requests_total{bucket="merchant-key",result="limited",job="kodicia-billing"}'
+        values: '0+5x100'
+      - series: 'kodicia_ratelimit_requests_total{bucket="ip",result="allowed",job="kodicia-billing"}'
+        values: '0+20x100'
+      - series: 'kodicia_ratelimit_requests_total{bucket="ip",result="limited",job="kodicia-billing"}'
+        values: '0+1x100'
+      - series: 'kodicia_ratelimit_requests_total{bucket="webhook-ip",result="allowed",job="kodicia-billing"}'
+        values: '0+0.5x100'
+      - series: 'kodicia_ratelimit_requests_total{bucket="webhook-ip",result="limited",job="kodicia-billing"}'
+        values: '0+0.5x100'
+      - series: 'kodicia_ratelimit_requests_total{bucket="login-lockout",result="allowed",job="kodicia-billing"}'
+        values: '0+10x100'
+      - series: 'kodicia_ratelimit_requests_total{bucket="login-lockout",result="limited",job="kodicia-billing"}'
+        values: '0+10x100'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: KodiciaRateLimitRejectionRatioHigh
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: KodiciaRateLimitRejectionRatioHigh
+        exp_alerts:
+          - exp_labels: {severity: warning, bucket: merchant-key}
+            exp_annotations:
+              summary: "Rate-limit bucket merchant-key is rejecting more than 20% of requests"
+              description: "Bucket merchant-key answered 429 for 33.33% of its requests over 5 minutes (sustained 10 minutes)."
+              runbook: "Check the rate-limit rejection panels by bucket; read 429 access logs by requestId; raise kodicia.ratelimit.<bucket> only for legitimate traffic, otherwise block at the proxy."
+
+  # Lockout spike: more than 5 locks in 15 minutes for 1 minute; a trickle of 3 does not fire.
+  - interval: 15s
+    input_series:
+      - series: 'kodicia_login_lockouts_started_total{job="kodicia-billing"}'
+        values: '0x4 0+1x10 10x60'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: KodiciaLoginLockoutSpike
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "Spike of login lockouts"
+              description: "10 login lockouts started in the last 15 minutes."
+              runbook: "Check login failures by kind, review the access logs by requestId for /auth/*/login, consider blocking at the proxy; users unlock by themselves after the lock duration."
+      - eval_time: 20m
+        alertname: KodiciaLoginLockoutSpike
+        exp_alerts: []
+
+  - interval: 15s
+    input_series:
+      - series: 'kodicia_login_lockouts_started_total{job="kodicia-billing"}'
+        values: '0x4 0+1x3 3x60'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: KodiciaLoginLockoutSpike
+        exp_alerts: []

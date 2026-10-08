@@ -11,8 +11,9 @@
 # are never printed; they travel only in the environment of this container.
 # Optional: BACKUP_RUN_ONCE=1 (take one backup and exit, non-zero on failure), BACKUP_COUNT_TABLES (space separated).
 #
-# Encryption: openssl is NOT present in postgres:16-alpine. If BACKUP_PASSPHRASE is set but openssl is missing the script
-# does not encrypt and says so loudly on every run: protect the volume and any off-host copy yourself.
+# Encryption (fail closed, T39d): openssl is NOT present in postgres:16-alpine. Without BACKUP_PASSPHRASE plus openssl the
+# script REFUSES to write a dump unless BACKUP_ALLOW_UNENCRYPTED=true is set explicitly (then it warns loudly on start and
+# for every dump). Refusal never deletes old backups.
 set -eu
 
 BACKUP_DIR="${BACKUP_DIR:-/backups}"
@@ -21,6 +22,7 @@ BACKUP_RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-14}"
 BACKUP_COUNT_TABLES="${BACKUP_COUNT_TABLES:-flyway_schema_history tenants users transactions transaction_events outbox_jobs gateways}"
 BACKUP_RUN_ONCE="${BACKUP_RUN_ONCE:-0}"
 BACKUP_PASSPHRASE="${BACKUP_PASSPHRASE:-}"
+BACKUP_ALLOW_UNENCRYPTED="${BACKUP_ALLOW_UNENCRYPTED:-false}"
 export PGHOST="${PGHOST:-db}"
 export PGPORT="${PGPORT:-5432}"
 : "${PGUSER:?PGUSER is required}"
@@ -38,18 +40,31 @@ for t in $BACKUP_COUNT_TABLES; do
   case "$t" in ''|*[!a-z0-9_]*) log "ERROR invalid table name in BACKUP_COUNT_TABLES"; exit 2 ;; esac
 done
 
+# Fail closed (T39d): the dumps hold personal data and encrypted secrets, so an unencrypted dump is written ONLY when the
+# operator opted in explicitly with BACKUP_ALLOW_UNENCRYPTED=true. Without encryption and without opt-in the script refuses
+# (run-once: exit 1; loop mode: keeps looping, writes nothing, deletes nothing).
 ENCRYPT=no
-if [ -n "$BACKUP_PASSPHRASE" ]; then
-  if command -v openssl >/dev/null 2>&1; then
-    ENCRYPT=yes
-  else
-    log "WARNING ************************************************************"
-    log "WARNING BACKUP_PASSPHRASE is set but openssl is NOT available in this image."
-    log "WARNING Backups are written UNENCRYPTED. Protect the volume and every off-host copy."
-    log "WARNING ************************************************************"
-  fi
+REFUSE=0
+if [ -n "$BACKUP_PASSPHRASE" ] && command -v openssl >/dev/null 2>&1; then
+  ENCRYPT=yes
 else
-  log "NOTE backups are not encrypted (BACKUP_PASSPHRASE unset): protect the volume and every off-host copy."
+  if [ -n "$BACKUP_PASSPHRASE" ]; then
+    reason="BACKUP_PASSPHRASE is set but openssl is NOT available in this image: encryption is impossible."
+  else
+    reason="BACKUP_PASSPHRASE is not set: encryption is not configured."
+  fi
+  if [ "$BACKUP_ALLOW_UNENCRYPTED" = true ]; then
+    log "WARNING $reason"
+    log "WARNING ************************************************************"
+    log "WARNING BACKUP_ALLOW_UNENCRYPTED=true: dumps are written UNENCRYPTED."
+    log "WARNING They contain personal data and encrypted secrets: protect the volume and every off-host copy."
+    log "WARNING ************************************************************"
+  else
+    REFUSE=1
+    log "ERROR $reason"
+    log "ERROR REFUSING to write unencrypted dumps. Use an image with openssl plus BACKUP_PASSPHRASE, or set"
+    log "ERROR BACKUP_ALLOW_UNENCRYPTED=true to accept unencrypted dumps explicitly. No backup is being taken."
+  fi
 fi
 
 mkdir -p "$BACKUP_DIR"
@@ -125,9 +140,15 @@ stop=0
 trap 'stop=1' TERM INT
 
 while :; do
-  if ! take_backup; then
-    log "ERROR backup failed (database unreachable or pg_dump error); old backups kept"
+  if [ "$REFUSE" = 1 ]; then
+    log "ERROR refused: no encryption and BACKUP_ALLOW_UNENCRYPTED is not true; nothing written, old backups kept"
     if [ "$BACKUP_RUN_ONCE" = 1 ]; then exit 1; fi
+  else
+    if [ "$ENCRYPT" = no ]; then log "WARNING taking an UNENCRYPTED dump (BACKUP_ALLOW_UNENCRYPTED=true)"; fi
+    if ! take_backup; then
+      log "ERROR backup failed (database unreachable or pg_dump error); old backups kept"
+      if [ "$BACKUP_RUN_ONCE" = 1 ]; then exit 1; fi
+    fi
   fi
   if [ "$BACKUP_RUN_ONCE" = 1 ]; then exit 0; fi
   sleep "$BACKUP_INTERVAL_SECONDS" &

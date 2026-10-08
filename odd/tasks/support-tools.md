@@ -27,7 +27,7 @@ G. E2E harness: add scenario 9 (name it by its number at the time): a webhook to
 H. Docs: HANDOFF "Support playbook": symptoms and the exact calls to diagnose and fix (tenant says webhook missing; dead jobs; stuck in-flight transaction), what each outcome means.
 
 ## Tasks
-- [ ] T39d Follow-ups: fail-closed backups, readiness alert fix, rate-limit metrics and alerts
+- [x] T39d Follow-ups: fail-closed backups, readiness alert fix, rate-limit metrics and alerts
 - [ ] T38 Support tools: webhook delivery log, outbox admin ops, redelivery, audit trail, merchant and admin views, docs, tests, e2e scenario
 (route: delegated writer session dev-k2, sequential writers; trigger: 2+ non-trivial files)
 
@@ -46,7 +46,10 @@ H. Docs: HANDOFF "Support playbook": symptoms and the exact calls to diagnose an
 - odd/HANDOFF.md (append), odd/tasks/support-tools.md
 
 ## Progress / evidence
-(pending)
+T39d (dev-k2; not committed; suite results are in the orchestrator report):
+1. Backups fail closed: `ops/backup/backup.sh` refuses without openssl plus `BACKUP_PASSPHRASE` unless `BACKUP_ALLOW_UNENCRYPTED=true` (compose passes it). Real run in project `kodicia-obs`: default and passphrase-without-openssl both refuse (exit 1, volume empty); opt-in writes a dump with a loud warning and restore-verify prints PASS; dumps backdated 20 days survive a refused run-once run and 7 refused loop iterations (3 s interval, container kept running).
+2. `KodiciaReadinessDegraded` root cause: the timeout branch `increase(hikaricp_connections_timeout_total[2m]) > 0` stays true for 2 minutes after the LAST timeout and queued requests keep timing out for up to 30 s after the database returns, so the alert stayed firing about 2 to 2.5 min after recovery (measured: db started 16:30:30, still firing at 16:31:54, gone at 16:32:44). Fix: window 1 m and the timeout branch only counts while the pool has no idle connection. Re-run: firing during the outage, resolved within 15 to 30 s of the db start. promtool unit tests in `ops/observability/tests/kodicia-rules-test.yml` (RED against the old expression: still firing at 6m30s and 7m).
+3. `RateLimitMeters` (MeterBinder in `observability`, reads the live `RateLimitStats` bean through `FunctionCounter`, no hook or change in `ratelimit`): `kodicia_ratelimit_requests_total{bucket,result}` (11 buckets x allowed/limited, all from `RateLimitBuckets`) and `kodicia_login_lockouts_started_total`. Alerts `KodiciaRateLimitRejectionRatioHigh` and `KodiciaLoginLockoutSpike`; dashboard panels 18 to 20 (dashboard version 2). Tests: `RateLimitMetricsTest` (shared limiter context) and `MetricsFlowsTest` scan extended (RED: 5 failures before the binder).
 
 ## Next step
 Roles and permissions will replace the blanket platform-token access of these admin endpoints with named permissions (`ops:read`, `ops:write`).

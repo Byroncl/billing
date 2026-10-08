@@ -68,4 +68,4 @@ T39c notes (dev-k2; not committed): files `docker-compose.backup.yml`, `ops/back
 All three tasks implemented and exercised locally; nothing is committed (the orchestrator commits on `feat/observability`). Open items for the user: replace action tags with commit SHAs and run the CI once; set a real Alertmanager receiver; arrange the off-host backup copy; backup encryption needs an image with openssl or an encrypted off-host copy; rotating GATEWAY_CREDENTIALS_KEY has no tool yet.
 
 ## Next step
-When the rate-limiting work (T36, other session) is merged, register its `RateLimitStats` as metrics through the MeterBinder convention.
+Done in T39d (see `odd/tasks/support-tools.md`): `RateLimitMeters` registers the rate-limit and lockout stats; `ops/observability/tests/` holds promtool unit tests; backups now fail closed.

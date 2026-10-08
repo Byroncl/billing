@@ -4,7 +4,7 @@
   "tags": ["kodicia"],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "refresh": "30s",
   "time": {"from": "now-3h", "to": "now"},
   "editable": false,
@@ -72,6 +72,15 @@
      "datasource": {"type": "prometheus", "uid": "prometheus"},
      "fieldConfig": {"defaults": {"mappings": [{"type": "value", "options": {"0": {"text": "DOWN", "color": "red"}, "1": {"text": "UP", "color": "green"}}}],
        "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]}}, "overrides": []},
-     "targets": [{"refId": "A", "expr": "up{job=\"kodicia-billing\"}", "legendFormat": "app"}]}
+     "targets": [{"refId": "A", "expr": "up{job=\"kodicia-billing\"}", "legendFormat": "app"}]},
+    {"id": 18, "type": "timeseries", "title": "Rate-limit rejections by bucket (429 per second)", "gridPos": {"x": 0, "y": 62, "w": 8, "h": 8},
+     "datasource": {"type": "prometheus", "uid": "prometheus"},
+     "targets": [{"refId": "A", "expr": "sum by (bucket) (rate(kodicia_ratelimit_requests_total{result=\"limited\"}[5m]))", "legendFormat": "{{bucket}}"}]},
+    {"id": 19, "type": "timeseries", "title": "Rate-limit rejection ratio by bucket", "gridPos": {"x": 8, "y": 62, "w": 8, "h": 8},
+     "datasource": {"type": "prometheus", "uid": "prometheus"}, "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1}, "overrides": []},
+     "targets": [{"refId": "A", "expr": "sum by (bucket) (rate(kodicia_ratelimit_requests_total{result=\"limited\"}[5m])) / sum by (bucket) (rate(kodicia_ratelimit_requests_total[5m]))", "legendFormat": "{{bucket}}"}]},
+    {"id": 20, "type": "timeseries", "title": "Login lockouts started (last 15 min)", "gridPos": {"x": 16, "y": 62, "w": 8, "h": 8},
+     "datasource": {"type": "prometheus", "uid": "prometheus"},
+     "targets": [{"refId": "A", "expr": "increase(kodicia_login_lockouts_started_total[15m])", "legendFormat": "lockouts"}]}
   ]
 }
