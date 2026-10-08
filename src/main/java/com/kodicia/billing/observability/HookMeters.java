@@ -1,0 +1,40 @@
+package com.kodicia.billing.observability;
+
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.binder.MeterBinder;
+import java.util.List;
+import org.springframework.stereotype.Component;
+
+/**
+ * Registers the series the {@link KodiciaMetrics} hooks write to at zero, so a rate or an absence alert has a series from
+ * the first scrape instead of from the first event. Every value below is from a closed set in code.
+ */
+@Component
+public class HookMeters implements MeterBinder {
+
+	static final List<String> PROVIDERS = List.of("payphone");
+	static final List<String> OPERATIONS = List.of("create_link", "lookup_sale");
+	static final List<String> OUTCOMES = List.of(ProviderOutcome.OK, ProviderOutcome.HTTP_4XX, ProviderOutcome.HTTP_5XX,
+			ProviderOutcome.TIMEOUT, ProviderOutcome.RATE_LIMITED, ProviderOutcome.ERROR);
+	static final List<String> WEBHOOK_RESULTS = List.of("ok", "http_error", "timeout", "blocked_address",
+			"connection_error", "skipped");
+	static final List<String> LOGIN_KINDS = List.of("platform", "tenant");
+
+	@Override
+	public void bindTo(MeterRegistry registry) {
+		for (String provider : PROVIDERS) {
+			for (String operation : OPERATIONS) {
+				for (String outcome : OUTCOMES) {
+					KodiciaMetrics.providerTimer(registry, provider, operation, outcome);
+				}
+			}
+		}
+		for (String result : WEBHOOK_RESULTS) {
+			KodiciaMetrics.counter(registry, KodiciaMetrics.WEBHOOK_DELIVERIES, "result", result);
+		}
+		for (String kind : LOGIN_KINDS) {
+			KodiciaMetrics.counter(registry, KodiciaMetrics.LOGIN_FAILURES, "kind", kind);
+		}
+		KodiciaMetrics.counter(registry, KodiciaMetrics.IDEMPOTENCY_REPLAYS);
+	}
+}

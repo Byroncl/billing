@@ -42,13 +42,18 @@ public final class MainProperties {
 		return environment;
 	}
 
-	/** Applies ONLY the production {@code management.*} settings of the main file to a test context. */
+	/**
+	 * Applies ONLY the production {@code management.*} settings of the main file to a test context, except the management
+	 * server port and address: a MockMvc context has no second server, so with a separate port the actuator would not
+	 * exist at all there. Tests of the real port topology set those two themselves (see ManagementPortTest).
+	 */
 	public static final class ManagementInitializer implements ApplicationContextInitializer<ConfigurableApplicationContext> {
 
 		@Override
 		public void initialize(ConfigurableApplicationContext context) {
 			Properties main = load();
-			String[] pairs = main.stringPropertyNames().stream().filter(k -> k.startsWith("management."))
+			String[] pairs = main.stringPropertyNames().stream()
+					.filter(k -> k.startsWith("management.") && !k.startsWith("management.server."))
 					.map(k -> k + "=" + main.getProperty(k)).toArray(String[]::new);
 			TestPropertyValues.of(pairs).applyTo(context);
 		}

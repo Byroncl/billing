@@ -1,8 +1,10 @@
 package com.kodicia.billing.login;
 
+import com.kodicia.billing.observability.KodiciaMetrics;
 import com.kodicia.billing.ratelimit.LoginLockout;
 import java.util.EnumMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -44,6 +46,7 @@ public class LoginService {
 	public Optional<IssuedAccessToken> login(LoginKind kind, String email, String password, String remoteAddress) {
 		LoginAdapter adapter = adapters.get(kind);
 		if (adapter == null) {
+			KodiciaMetrics.loginFailure(kind.name().toLowerCase(Locale.ROOT));
 			return Optional.empty();
 		}
 		boolean tracked = lockout != null && lockout.active();
@@ -51,9 +54,11 @@ public class LoginService {
 		boolean locked = status == LoginLockout.Status.LOCKED;
 		Optional<AuthenticatedPrincipal> principal = adapter.authenticate(email, password, !locked);
 		if (locked) {
+			KodiciaMetrics.loginFailure(kind.name().toLowerCase(Locale.ROOT));
 			return Optional.empty();
 		}
 		if (principal.isEmpty()) {
+			KodiciaMetrics.loginFailure(kind.name().toLowerCase(Locale.ROOT));
 			if (tracked) {
 				lockout.recordFailure(kind.name(), email, remoteAddress);
 			}

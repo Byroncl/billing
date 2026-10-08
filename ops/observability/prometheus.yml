@@ -1,0 +1,23 @@
+# Prometheus configuration for the Kodicia billing observability overlay (T39b).
+# Mounted read-only at /etc/prometheus/prometheus.yml by docker-compose.observability.yml.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  - job_name: kodicia-billing
+    # The actuator lives on the management port (8081), which is never published to the host: only containers on the
+    # compose network (this one) can reach it as app:8081.
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["app:8081"]
+        labels:
+          service: kodicia-billing

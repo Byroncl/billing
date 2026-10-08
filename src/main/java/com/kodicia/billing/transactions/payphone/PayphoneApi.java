@@ -1,5 +1,7 @@
 package com.kodicia.billing.transactions.payphone;
 
+import com.kodicia.billing.observability.KodiciaMetrics;
+import com.kodicia.billing.observability.ProviderOutcome;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -28,6 +30,7 @@ public class PayphoneApi {
 	private static final JsonMapper MAPPER = JsonMapper.builder().build();
 	private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
 	private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(10);
+	private static final String OP_LOOKUP = "lookup_sale";
 
 	/** Body of {@code POST /api/Links}; amounts are integer cents. Field names are Payphone's. */
 	public record LinkRequest(long amount, long amountWithoutTax, long amountWithTax, long tax, long service, long tip,
@@ -59,7 +62,7 @@ public class PayphoneApi {
 		HttpRequest http = HttpRequest.newBuilder(URI.create(baseUrl + "/api/Links")).timeout(REQUEST_TIMEOUT)
 				.header("Authorization", "Bearer " + token).header("Content-Type", "application/json")
 				.header("Accept", "application/json").POST(HttpRequest.BodyPublishers.ofString(json)).build();
-		HttpResponse<String> response = send(http);
+		HttpResponse<String> response = send(http, "create_link");
 		int status = response.statusCode();
 		if (status / 100 != 2) {
 			throw failure("link request", status);
@@ -80,7 +83,7 @@ public class PayphoneApi {
 		HttpRequest http = HttpRequest.newBuilder(URI.create(baseUrl + path)).timeout(REQUEST_TIMEOUT)
 				.header("Authorization", "Bearer " + token).header("Content-Type", "application/json")
 				.header("Accept", "application/json").GET().build();
-		HttpResponse<String> response = send(http);
+		HttpResponse<String> response = send(http, OP_LOOKUP);
 		int status = response.statusCode();
 		if (status == 404 || status == 400) {
 			// Unverified against the real API: a link not paid yet is expected to answer one of these.
@@ -96,17 +99,28 @@ public class PayphoneApi {
 		return Optional.ofNullable(lookupByClientRef(token, clientRef).sale());
 	}
 
-	private HttpResponse<String> send(HttpRequest request) {
+	private HttpResponse<String> send(HttpRequest request, String operation) {
+		long started = System.nanoTime();
+		String outcome = ProviderOutcome.ERROR;
 		try {
-			return client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+			HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+			int status = response.statusCode();
+			// A sale not found yet (404/400 on the status query) is the expected answer, not a failed call.
+			outcome = OP_LOOKUP.equals(operation) && (status == 404 || status == 400) ? ProviderOutcome.OK
+					: ProviderOutcome.ofStatus(status);
+			return response;
 		}
 		catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 			throw new PayphoneException("Payphone call was interrupted");
 		}
 		catch (IOException | RuntimeException e) {
+			outcome = ProviderOutcome.ofFailure(e);
 			// Only a fixed text: the exception message may carry the URL or other detail.
 			throw new PayphoneException("Payphone could not be reached");
+		}
+		finally {
+			KodiciaMetrics.providerCall("payphone", operation, outcome, System.nanoTime() - started);
 		}
 	}
 

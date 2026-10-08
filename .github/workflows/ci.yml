@@ -1,0 +1,66 @@
+# CI for kodicia-billing (T39c).
+#
+# NOT EXECUTED HERE: this file was written without network access and has never run on GitHub Actions. It was checked by
+# careful reading only (no workflow linter was available offline). The four compose-lint commands were run locally with the
+# same dummy values and pass. The Maven commands are the ones used for local runs (T39a); the Actions-specific parts
+# (runner image, setup-java cache, Docker on the runner, Testcontainers there) are unverified until the first real run.
+#
+# Actions are pinned to a MAJOR version tag, not to a full commit SHA: the SHA of a release cannot be looked up offline.
+# Before relying on this in production, replace each `@vN` with the full commit SHA of that tag (keep the tag in a comment).
+#
+# No secrets are used. The dummy values in `compose-lint` are placeholders only; nothing is started there.
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4 # pin to the full commit SHA once it can be looked up
+      - uses: actions/setup-java@v4 # pin to the full commit SHA once it can be looked up
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      # Default suite (H2, no Docker needed).
+      - name: Default test suite
+        run: ./mvnw -B test
+      # PostgreSQL group: Testcontainers starts postgres on the runner's Docker daemon (preinstalled on ubuntu-latest).
+      - name: PostgreSQL test group
+        run: ./mvnw -B test -Dgroups=postgres -DexcludedGroups=
+
+  compose-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # Dummy placeholders so `docker compose config` can interpolate the required variables. They are not secrets.
+      DB_USERNAME: ci_user
+      DB_PASSWORD: ci_dummy_password
+      GATEWAY_CREDENTIALS_KEY: ci_dummy_key
+      JWT_SECRET: ci_dummy_secret
+      PLATFORM_ADMIN_EMAIL: ci@example.invalid
+      PLATFORM_ADMIN_PASSWORD: ci_dummy_password
+      GRAFANA_ADMIN_PASSWORD: ci_dummy_password
+    steps:
+      - uses: actions/checkout@v4 # pin to the full commit SHA once it can be looked up
+      - name: Base stack
+        run: docker compose -f docker-compose.yml config -q
+      - name: E2E stack
+        run: docker compose -f docker-compose.e2e.yml config -q
+      - name: Observability overlay
+        run: docker compose -f docker-compose.yml -f docker-compose.observability.yml --profile observability config -q
+      - name: Backup overlay
+        run: docker compose -f docker-compose.yml -f docker-compose.backup.yml --profile backup --profile restore-verify config -q

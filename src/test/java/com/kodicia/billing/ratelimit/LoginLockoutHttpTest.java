@@ -110,13 +110,16 @@ public class LoginLockoutHttpTest extends LoginLockoutContextBase {
 		return login(path, email, password, address).getResponse().getStatus();
 	}
 
-	/** Everything an observer sees (the Date header is the only one that may differ). */
+	/**
+	 * Everything an observer sees. Only Date and X-Request-Id may differ: the request id is a fresh random value
+	 * per request by design and says nothing about the account, so it cannot tell the cases apart.
+	 */
 	static Map<String, Object> snapshot(MvcResult r) throws Exception {
 		Map<String, Object> s = new TreeMap<>();
 		s.put("status", r.getResponse().getStatus());
 		s.put("body", r.getResponse().getContentAsString());
 		for (String name : r.getResponse().getHeaderNames()) {
-			if (!name.equalsIgnoreCase("Date")) {
+			if (!name.equalsIgnoreCase("Date") && !name.equalsIgnoreCase("X-Request-Id")) {
 				s.put("header:" + name.toLowerCase(), r.getResponse().getHeaders(name));
 			}
 		}

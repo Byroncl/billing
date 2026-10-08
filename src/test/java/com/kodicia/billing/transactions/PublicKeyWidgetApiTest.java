@@ -102,7 +102,10 @@ public class PublicKeyWidgetApiTest extends TransactionsTestSupport {
 		MockHttpServletResponse response = r.andReturn().getResponse();
 		Map<String, List<String>> headers = new TreeMap<>();
 		for (String name : response.getHeaderNames()) {
-			headers.put(name, response.getHeaders(name));
+			// The per-request correlation id (T39a) differs on every answer by design and says nothing about the failure.
+			if (!name.equalsIgnoreCase("X-Request-Id")) {
+				headers.put(name, response.getHeaders(name));
+			}
 		}
 		return new Snap(response.getStatus(), headers, response.getContentAsString());
 	}

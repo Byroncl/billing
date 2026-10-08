@@ -66,9 +66,9 @@ class MainDatabasePropertiesTest {
 	}
 
 	@Test
-	void actuatorExposesOnlyHealthWithoutDetails() {
+	void actuatorExposesOnlyHealthAndPrometheusWithoutDetails() {
 		Binder binder = Binder.get(environment);
-		assertThat(environment.getProperty("management.endpoints.web.exposure.include")).isEqualTo("health");
+		assertThat(environment.getProperty("management.endpoints.web.exposure.include")).isEqualTo("health,prometheus");
 		assertThat(binder.bind("management.endpoint.health.probes.enabled", Boolean.class).orElse(false)).isTrue();
 		assertThat(environment.getProperty("management.endpoint.health.show-details")).isEqualTo("never");
 	}

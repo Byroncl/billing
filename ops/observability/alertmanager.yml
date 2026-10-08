@@ -1,0 +1,36 @@
+# Alertmanager configuration (T39b).
+# DEFAULT: every alert goes to the "null" receiver, which sends nothing anywhere. Alerts are still visible in the
+# Alertmanager UI and in Prometheus (/alerts). To be notified, add a real receiver below and point the route at it.
+# No real credential belongs in this file: for Slack/e-mail secrets use a mounted secret file (api_url_file,
+# auth_password_file) instead of inline values.
+route:
+  receiver: "null"
+  group_by: ["alertname", "severity"]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+
+receivers:
+  - name: "null"
+
+  # --- EXAMPLE (commented out, placeholders only): Slack ---
+  # - name: slack-ops
+  #   slack_configs:
+  #     - api_url_file: /etc/alertmanager/secrets/slack_webhook_url   # file containing the webhook URL; mount it yourself
+  #       channel: "#kodicia-alerts"
+  #       send_resolved: true
+  #       title: "{{ .CommonLabels.alertname }} ({{ .Status }})"
+  #       text: "{{ range .Alerts }}{{ .Annotations.summary }}\n{{ end }}"
+
+  # --- EXAMPLE (commented out, placeholders only): e-mail ---
+  # - name: email-ops
+  #   email_configs:
+  #     - to: "ops@example.invalid"
+  #       from: "alertmanager@example.invalid"
+  #       smarthost: "smtp.example.invalid:587"
+  #       auth_username: "alertmanager@example.invalid"
+  #       auth_password_file: /etc/alertmanager/secrets/smtp_password   # file containing the password; mount it yourself
+  #       send_resolved: true
+  #
+  # To use one: change `route.receiver` above to the example's name (or add child `routes:` matching
+  # `severity: critical`) and mount the secret files under /etc/alertmanager/secrets in the overlay.
