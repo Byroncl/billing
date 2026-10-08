@@ -387,8 +387,10 @@ scenario('8 EXTRA login lockout of one (account, address) pair and a real 429 fr
   check(created.status === 201, `creating the throwaway user answered ${created.status}`);
   const userId = jsonOf(created)?.publicId;
   const attempt = (pw) => loginRequest(email, pw);
-  // Everything an observer sees of an answer (the Date header is the only one allowed to differ).
-  const shape = (res) => JSON.stringify({ status: res.status, body: res.text, headers: Object.entries(res.raw).filter(([k]) => k !== 'date').sort(([a], [b]) => a.localeCompare(b)) });
+  // Everything an observer sees of an answer. Only Date and X-Request-Id may differ: the request id is a fresh random
+  // value per request by design and says nothing about the account.
+  const volatile = new Set(['date', 'x-request-id']);
+  const shape = (res) => JSON.stringify({ status: res.status, body: res.text, headers: Object.entries(res.raw).filter(([k]) => !volatile.has(k)).sort(([a], [b]) => a.localeCompare(b)) });
   try {
     // (a) five wrong passwords: the same generic 401 each time (the fifth is itself an ordinary 401 and starts the lock).
     const wrong = [];
