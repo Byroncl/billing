@@ -1,5 +1,6 @@
 package com.kodicia.billing.tenants.controller;
 
+import com.kodicia.billing.roles.RequiresPermission;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
@@ -59,6 +60,7 @@ public class TenantController {
 	}
 
 	@PostMapping
+	@RequiresPermission("tenants:write")
 	@Operation(summary = "Create a tenant")
 	public ResponseEntity<TenantResponse> create(@Valid @RequestBody CreateTenantRequest request) {
 		TenantResponse body = TenantResponse.from(createTenant.execute(request.name(), request.slug(),
@@ -67,12 +69,14 @@ public class TenantController {
 	}
 
 	@GetMapping("/{publicId}")
+	@RequiresPermission("tenants:read")
 	@Operation(summary = "Get a tenant")
 	public TenantResponse get(@PathVariable UUID publicId) {
 		return TenantResponse.from(getTenant.execute(publicId));
 	}
 
 	@GetMapping
+	@RequiresPermission("tenants:read")
 	@Operation(summary = "List tenants")
 	public TenantPageResponse list(@RequestParam(required = false) Boolean active,
 			@RequestParam(required = false) Boolean blocked, @RequestParam(required = false) String name,
@@ -87,6 +91,7 @@ public class TenantController {
 	}
 
 	@PatchMapping("/{publicId}")
+	@RequiresPermission("tenants:write")
 	@Operation(summary = "Update a tenant")
 	public TenantResponse update(@PathVariable UUID publicId, @Valid @RequestBody UpdateTenantRequest request) {
 		return TenantResponse.from(updateTenant.execute(publicId, request.name(), request.description(),
@@ -94,24 +99,28 @@ public class TenantController {
 	}
 
 	@PostMapping("/{publicId}/activate")
+	@RequiresPermission("tenants:write")
 	@Operation(summary = "Activate a tenant")
 	public TenantResponse activate(@PathVariable UUID publicId) {
 		return TenantResponse.from(activateTenant.execute(publicId));
 	}
 
 	@PostMapping("/{publicId}/deactivate")
+	@RequiresPermission("tenants:write")
 	@Operation(summary = "Deactivate a tenant")
 	public TenantResponse deactivate(@PathVariable UUID publicId) {
 		return TenantResponse.from(deactivateTenant.execute(publicId));
 	}
 
 	@PostMapping("/{publicId}/block")
+	@RequiresPermission("tenants:write")
 	@Operation(summary = "Block a tenant")
 	public TenantResponse block(@PathVariable UUID publicId) {
 		return TenantResponse.from(blockTenant.execute(publicId));
 	}
 
 	@PostMapping("/{publicId}/unblock")
+	@RequiresPermission("tenants:write")
 	@Operation(summary = "Unblock a tenant")
 	public TenantResponse unblock(@PathVariable UUID publicId) {
 		return TenantResponse.from(unblockTenant.execute(publicId));

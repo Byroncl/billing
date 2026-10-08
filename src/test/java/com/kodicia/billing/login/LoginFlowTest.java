@@ -59,6 +59,8 @@ class LoginFlowTest {
 	AccessTokenService tokens;
 	@Autowired
 	EntityManager em;
+	@Autowired
+	com.kodicia.billing.roles.service.RoleAssignmentService roleAssignments;
 
 	private final JsonMapper json = JsonMapper.builder().build();
 	String staffEmail;
@@ -72,6 +74,8 @@ class LoginFlowTest {
 		String hash = encoder.encode(PASSWORD);
 		staffEmail = "staff-" + UUID.randomUUID() + "@kodicia.com";
 		staff = platformUsers.saveAndFlush(PlatformUser.create(staffEmail, hash, "Sta", "Ff"));
+		// the token of this user opens the admin API in one test: admin endpoints now need a permission
+		roleAssignments.assignPlatformRole(staff.getId(), com.kodicia.billing.roles.domain.SystemRoles.PLATFORM_SUPER_ADMIN);
 		tenant = tenants.saveAndFlush(
 				Tenant.create("Acme", "acme-" + UUID.randomUUID(), null, null, UUID.randomUUID() + "@t.com"));
 		userEmail = "ana-" + UUID.randomUUID() + "@acme.com";

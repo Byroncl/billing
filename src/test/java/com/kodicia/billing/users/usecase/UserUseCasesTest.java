@@ -32,6 +32,8 @@ class UserUseCasesTest {
 
 	@Mock
 	UserService userService;
+	@Mock
+	com.kodicia.billing.roles.service.UserRoleAdminService roles;
 
 	private static User ana() {
 		return User.create(7L, "ana@example.com", "HASH", "Ana", "Lopez", "555", "http://p/a.png");
@@ -43,10 +45,13 @@ class UserUseCasesTest {
 		when(userService.hashPassword("secret-pass")).thenReturn("HASH");
 		when(userService.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
 
-		User created = new CreateUser(userService).execute(TENANT, "ana@example.com", "secret-pass", "Ana", "Lopez",
-				"555", "http://p/a.png");
+		User created = new CreateUser(userService, roles).execute(TENANT, "ana@example.com", "secret-pass", "Ana", "Lopez",
+				"555", "http://p/a.png", null);
 
 		verify(userService).assertEmailAvailable("ana@example.com");
+		// T40b2: the default roles are resolved before the user is saved and assigned in the same use case
+		verify(roles).resolveForNewTenantUser(7L, null);
+		verify(roles).assignToNewTenantUser(any(), any());
 		assertThat(created.getTenantId()).isEqualTo(7L);
 		assertThat(created.getPasswordHash()).isEqualTo("HASH").isNotEqualTo("secret-pass");
 		assertThat(created.getPublicId()).isNotNull();
@@ -66,8 +71,8 @@ class UserUseCasesTest {
 	void createFailsWhenTenantUnknown() {
 		when(userService.resolveTenantId(TENANT)).thenThrow(new TenantNotFoundException(TENANT));
 
-		assertThatThrownBy(() -> new CreateUser(userService).execute(TENANT, "a@b.com", "secret-pass", "A", "B", null,
-				null)).isInstanceOf(TenantNotFoundException.class);
+		assertThatThrownBy(() -> new CreateUser(userService, roles).execute(TENANT, "a@b.com", "secret-pass", "A", "B", null,
+				null, null)).isInstanceOf(TenantNotFoundException.class);
 		verify(userService, never()).save(any());
 	}
 
@@ -76,8 +81,8 @@ class UserUseCasesTest {
 		when(userService.resolveTenantId(TENANT)).thenReturn(7L);
 		doThrow(new DuplicateUserEmailException("a@b.com")).when(userService).assertEmailAvailable("a@b.com");
 
-		assertThatThrownBy(() -> new CreateUser(userService).execute(TENANT, "a@b.com", "secret-pass", "A", "B", null,
-				null)).isInstanceOf(DuplicateUserEmailException.class);
+		assertThatThrownBy(() -> new CreateUser(userService, roles).execute(TENANT, "a@b.com", "secret-pass", "A", "B", null,
+				null, null)).isInstanceOf(DuplicateUserEmailException.class);
 		verify(userService, never()).save(any());
 		verify(userService, never()).hashPassword(any());
 	}

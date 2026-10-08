@@ -4,6 +4,7 @@ import com.kodicia.billing.auth.PlatformContext;
 import com.kodicia.billing.outbox.OutboxStatus;
 import com.kodicia.billing.shared.InvalidQueryException;
 import com.kodicia.billing.shared.PageResponse;
+import com.kodicia.billing.roles.RequiresPermission;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -39,6 +40,7 @@ public class AdminOutboxController {
 	}
 
 	@GetMapping("/summary")
+	@RequiresPermission("ops:read")
 	@Operation(summary = "Outbox summary", description = "How many jobs exist per type (CHARGE, VERIFY, INITIATE_LINK, WEBHOOK) and "
 			+ "status (PENDING, PROCESSING, DONE, SKIPPED, DEAD), how late the oldest due PENDING job of each type is "
 			+ "(`oldestDueAgeSeconds`, null when none is due) and the total of DEAD jobs, the ones that need a decision. Takes no "
@@ -48,6 +50,7 @@ public class AdminOutboxController {
 	}
 
 	@GetMapping("/jobs")
+	@RequiresPermission("ops:read")
 	@Operation(summary = "List outbox jobs", description = "Paginated list of jobs with their owning transaction (`transactionPublicId`) "
 			+ "and tenant (`tenantPublicId`, `tenantName`, `tenantSlug`). The payload and internal ids are never returned and "
 			+ "`lastError` is a fixed reason text. Filters are optional and combine with AND: `type`, `status`, `olderThan` (jobs "
@@ -82,6 +85,7 @@ public class AdminOutboxController {
 	}
 
 	@GetMapping("/jobs/{publicId}")
+	@RequiresPermission("ops:read")
 	@Operation(summary = "Get an outbox job", description = "One job: type, status, `attempts` and `maxAttempts`, `nextAttemptAt`, "
 			+ "`lockedAt`, `deadlineAt`, the fixed `lastError`, and its owning transaction and tenant. No payload, no internal ids. "
 			+ "Unknown job: 404.")
@@ -90,6 +94,7 @@ public class AdminOutboxController {
 	}
 
 	@PostMapping("/jobs/{publicId}/retry")
+	@RequiresPermission("ops:write")
 	@Operation(summary = "Retry a job", description = "Only a PENDING or a DEAD job can be retried: it gets a fresh budget (attempts back "
 			+ "to 0, next attempt now, last error cleared) and the worker takes it at the next poll. A job that is PROCESSING, DONE "
 			+ "or SKIPPED answers 409, and so does a CHARGE, VERIFY or INITIATE_LINK job whose transaction is already final (a "
@@ -106,6 +111,7 @@ public class AdminOutboxController {
 	}
 
 	@PostMapping("/jobs/{publicId}/cancel")
+	@RequiresPermission("ops:write")
 	@Operation(summary = "Cancel a job", description = "Only a PENDING or a DEAD job can be canceled: it ends SKIPPED (terminal) and is "
 			+ "never run again. A job that is PROCESSING, DONE or already SKIPPED answers 409 with one fixed reason; nothing "
 			+ "changes. Canceling a charge does not change its transaction. Every attempt, allowed or refused, writes one audit "

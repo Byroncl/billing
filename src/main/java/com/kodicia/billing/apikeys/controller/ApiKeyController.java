@@ -1,5 +1,6 @@
 package com.kodicia.billing.apikeys.controller;
 
+import com.kodicia.billing.roles.RequiresPermission;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
@@ -60,6 +61,7 @@ public class ApiKeyController {
 	}
 
 	@PostMapping
+	@RequiresPermission("apikeys:write")
 	@Operation(summary = "Create an API key (the secret is returned only once)")
 	public ResponseEntity<CreatedApiKeyResponse> create(@PathVariable UUID tenantPublicId,
 			@Valid @RequestBody CreateApiKeyRequest request) {
@@ -71,12 +73,14 @@ public class ApiKeyController {
 	}
 
 	@GetMapping("/{publicId}")
+	@RequiresPermission("apikeys:read")
 	@Operation(summary = "Get an API key")
 	public ApiKeyResponse get(@PathVariable UUID tenantPublicId, @PathVariable UUID publicId) {
 		return ApiKeyResponse.from(tenantPublicId, getApiKey.execute(tenantPublicId, publicId));
 	}
 
 	@GetMapping
+	@RequiresPermission("apikeys:read")
 	@Operation(summary = "List a tenant's API keys")
 	public PageResponse<ApiKeyResponse> list(@PathVariable UUID tenantPublicId,
 			@RequestParam(required = false) Boolean active, @RequestParam(required = false) String name,
@@ -92,6 +96,7 @@ public class ApiKeyController {
 	}
 
 	@PatchMapping("/{publicId}")
+	@RequiresPermission("apikeys:write")
 	@Operation(summary = "Update an API key")
 	public ApiKeyResponse update(@PathVariable UUID tenantPublicId, @PathVariable UUID publicId,
 			@Valid @RequestBody UpdateApiKeyRequest request) {
@@ -101,18 +106,21 @@ public class ApiKeyController {
 	}
 
 	@PostMapping("/{publicId}/activate")
+	@RequiresPermission("apikeys:write")
 	@Operation(summary = "Activate an API key")
 	public ApiKeyResponse activate(@PathVariable UUID tenantPublicId, @PathVariable UUID publicId) {
 		return ApiKeyResponse.from(tenantPublicId, activateApiKey.execute(tenantPublicId, publicId));
 	}
 
 	@PostMapping("/{publicId}/deactivate")
+	@RequiresPermission("apikeys:write")
 	@Operation(summary = "Deactivate an API key")
 	public ApiKeyResponse deactivate(@PathVariable UUID tenantPublicId, @PathVariable UUID publicId) {
 		return ApiKeyResponse.from(tenantPublicId, deactivateApiKey.execute(tenantPublicId, publicId));
 	}
 
 	@PostMapping("/{publicId}/public-key")
+	@RequiresPermission("apikeys:write")
 	@Operation(summary = "Generate or rotate the public key of an API key",
 			description = "Generates a new public (publishable) key for the API key and returns the key. A key created before "
 					+ "public keys existed gets its first one. The secret and every other setting stay unchanged; the previous "

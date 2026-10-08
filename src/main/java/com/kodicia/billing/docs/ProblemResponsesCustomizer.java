@@ -24,6 +24,9 @@ import org.springdoc.core.customizers.OpenApiCustomizer;
 class ProblemResponsesCustomizer implements OpenApiCustomizer {
 
 	private static final String PROBLEM_JSON = "application/problem+json";
+	private static final String ADMIN = "admin";
+	/** The 403 of the admin group: a ProblemDetail that may carry the {@code requiredPermission} extension. */
+	static final String PERMISSION_DENIED = "PermissionDenied";
 
 	private final String group;
 
@@ -37,6 +40,9 @@ class ProblemResponsesCustomizer implements OpenApiCustomizer {
 			api.components(new Components());
 		}
 		api.getComponents().addSchemas("ProblemDetail", problemDetail());
+		if (ADMIN.equals(group)) {
+			api.getComponents().addSchemas(PERMISSION_DENIED, permissionDenied());
+		}
 		if (api.getPaths() == null) {
 			return;
 		}
@@ -104,7 +110,7 @@ class ProblemResponsesCustomizer implements OpenApiCustomizer {
 			}
 			default -> {
 				codes.put("401", "Missing, invalid or expired access token, or its user is no longer active.");
-				codes.put("403", "The token is not a platform token.");
+				codes.put("403", forbidden(op));
 				if (hasInput || byId) {
 					codes.put("400", byId && !hasInput ? "Malformed id in the path." : "Invalid request.");
 				}
@@ -113,6 +119,17 @@ class ProblemResponsesCustomizer implements OpenApiCustomizer {
 				}
 				if (write) {
 					codes.put("409", "The resource is in a state that does not allow this operation or already exists.");
+				}
+				if (write && method != PathItem.HttpMethod.DELETE && isRolePath(path)) {
+					codes.put("422", "A role definition breaks a rule (name, description, scope or permissions of another scope or "
+							+ "inactive), or a role cannot be given to this user (wrong scope or another tenant's role).");
+				}
+				if (method == PathItem.HttpMethod.POST
+						&& (path.equals("/api/v1/platform-users") || path.endsWith("/{tenantPublicId}/users"))) {
+					codes.put("422", "One of the `roleIds` is invalid (unknown, or a role the user cannot hold): nothing was created.");
+				}
+				if (path.endsWith("/admin/roles")) {
+					codes.put("404", "The tenant of the role (or of the filter) does not exist.");
 				}
 				if (path.endsWith("/reencrypt")) {
 					codes.put("422", "Every stored secret is already under the active key: there is nothing to re-encrypt.");
@@ -136,6 +153,44 @@ class ProblemResponsesCustomizer implements OpenApiCustomizer {
 		return codes;
 	}
 
+	/**
+	 * Two different 403s share the status: a tenant token (fixed detail, no extension) and a platform user whose roles do not
+	 * grant the permission the operation requires (fixed detail plus {@code requiredPermission}). The code comes from the
+	 * operation's generated extension, never from a hand-written table.
+	 */
+	private static String forbidden(Operation op) {
+		Object permission = op.getExtensions() == null ? null : op.getExtensions().get(RequiredPermissionCustomizer.EXTENSION);
+		if (permission == null) {
+			return "The token is not a platform token.";
+		}
+		return "The token is not a platform token, or the platform user does not hold the required permission `" + permission
+				+ "` (its roles do not grant it): the body then has the fixed detail `The required permission is missing.` and "
+				+ "the property `requiredPermission` with that code. Roles are read on every request, so a role change applies "
+				+ "to the very next call with the same token.";
+	}
+
+	private Schema<?> permissionDenied() {
+		ObjectSchema schema = new ObjectSchema();
+		schema.description("RFC 7807 problem document of a 403. Two cases: a tenant token (detail `This endpoint requires a "
+				+ "platform access token.`, no `requiredPermission`), and a platform user without the permission the operation "
+				+ "requires (detail `The required permission is missing.` and `requiredPermission`). A handler that has no "
+				+ "permission mapped at all is denied by default with the same detail and no `requiredPermission`.");
+		schema.addProperty("type", new StringSchema().format("uri").example("about:blank"));
+		schema.addProperty("title", new StringSchema().example("Forbidden"));
+		schema.addProperty("status", new IntegerSchema().example(403));
+		schema.addProperty("detail", new StringSchema().example("The required permission is missing."));
+		schema.addProperty("instance", new StringSchema().format("uri").example("/api/v1/tenants"));
+		schema.addProperty("requiredPermission", new StringSchema().example("tenants:write").description(
+				"The permission code the operation needs (`resource:action`). Present only when the user lacks it."));
+		return schema;
+	}
+
+	/** The role APIs: the admin roles and the role assignments of platform users and tenant users (T40b2). */
+	private static boolean isRolePath(String path) {
+		return path.endsWith("/admin/roles") || path.contains("/admin/roles/") || path.endsWith("/{publicId}/roles")
+				|| path.endsWith("/{userPublicId}/roles");
+	}
+
 	/** An optional tenant filter that 404s when the tenant does not exist (the admin cross-tenant reports). */
 	private static boolean hasQueryParameter(Operation op, String name) {
 		return op.getParameters() != null
@@ -154,7 +209,8 @@ class ProblemResponsesCustomizer implements OpenApiCustomizer {
 		if (op.getResponses().containsKey(code)) {
 			return;
 		}
-		Schema<?> ref = new Schema<>().$ref("#/components/schemas/ProblemDetail");
+		boolean permissionBody = ADMIN.equals(group) && "403".equals(code);
+		Schema<?> ref = new Schema<>().$ref("#/components/schemas/" + (permissionBody ? PERMISSION_DENIED : "ProblemDetail"));
 		ApiResponse response = new ApiResponse().description(description)
 				.content(new Content().addMediaType(PROBLEM_JSON, new MediaType().schema(ref)));
 		if ("503".equals(code) || "502".equals(code)) {

@@ -74,6 +74,8 @@ abstract class RateLimitIntegrationTestBase {
 				return "merchant";
 			}
 
+			// an admin handler must carry a permission (deny by default); ops:read is held by the SUPER_ADMIN users of these tests
+			@com.kodicia.billing.roles.RequiresPermission("ops:read")
 			@GetMapping("/api/v1/admin/rl-ping")
 			String admin() {
 				return "admin";

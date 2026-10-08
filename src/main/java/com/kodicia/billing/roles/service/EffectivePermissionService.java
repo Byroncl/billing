@@ -2,6 +2,7 @@ package com.kodicia.billing.roles.service;
 
 import com.kodicia.billing.roles.repository.RoleAssignmentRepository;
 import java.util.Set;
+import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -22,6 +23,15 @@ public class EffectivePermissionService {
 	@Transactional(readOnly = true)
 	public Set<String> effectivePermissionsOfPlatformUser(Long platformUserId) {
 		return assignments.effectivePlatformPermissions(platformUserId);
+	}
+
+	/**
+	 * Same set, looked up by the public id the authentication filter carries (the request has no internal id): still ONE
+	 * statement, the user is joined in. Empty for an unknown user.
+	 */
+	@Transactional(readOnly = true)
+	public Set<String> effectivePermissionsOfPlatformUserByPublicId(UUID publicId) {
+		return assignments.effectivePlatformPermissionsByPublicId(publicId);
 	}
 
 	@Transactional(readOnly = true)

@@ -1,5 +1,6 @@
 package com.kodicia.billing.gateways.controller;
 
+import com.kodicia.billing.roles.RequiresPermission;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
@@ -61,6 +62,7 @@ public class TenantGatewayController {
 	}
 
 	@PostMapping
+	@RequiresPermission("gateways:write")
 	@Operation(summary = "Configure a gateway for a tenant", description = "Enables a catalog gateway for the tenant with its "
 			+ "write-only `credentials`. `disabledCapabilities` is optional: capabilities to switch OFF for this tenant (a tenant "
 			+ "can only restrict what the adapter supports, never add). The response carries `effectiveCapabilities`, the "
@@ -78,12 +80,14 @@ public class TenantGatewayController {
 	}
 
 	@GetMapping("/{publicId}")
+	@RequiresPermission("gateways:read")
 	@Operation(summary = "Get a tenant gateway")
 	public TenantGatewayResponse get(@PathVariable UUID tenantPublicId, @PathVariable UUID publicId) {
 		return view(tenantPublicId, getTenantGateway.execute(tenantPublicId, publicId));
 	}
 
 	@GetMapping
+	@RequiresPermission("gateways:read")
 	@Operation(summary = "List a tenant's gateways")
 	public PageResponse<TenantGatewayResponse> list(@PathVariable UUID tenantPublicId,
 			@RequestParam(required = false) Boolean enabled, @RequestParam(required = false) String gatewayCode,
@@ -97,6 +101,7 @@ public class TenantGatewayController {
 	}
 
 	@PatchMapping("/{publicId}")
+	@RequiresPermission("gateways:write")
 	@Operation(summary = "Update a tenant gateway", description = "Replaces the write-only `credentials`, sets the "
 			+ "tenant's `disabledCapabilities`, or both (at least one is required). `disabledCapabilities` is the COMPLETE new "
 			+ "set of capabilities switched off for the tenant (an empty array removes every restriction); each name must be "
@@ -111,12 +116,14 @@ public class TenantGatewayController {
 	}
 
 	@PostMapping("/{publicId}/enable")
+	@RequiresPermission("gateways:write")
 	@Operation(summary = "Enable a tenant gateway")
 	public TenantGatewayResponse enable(@PathVariable UUID tenantPublicId, @PathVariable UUID publicId) {
 		return view(tenantPublicId, enableTenantGateway.execute(tenantPublicId, publicId));
 	}
 
 	@PostMapping("/{publicId}/notification-key")
+	@RequiresPermission("gateways:write")
 	@Operation(summary = "Generate or rotate the notification key", description = "For a gateway whose provider notifies us of payments "
 			+ "(its adapter declares the external notification capability): generates the random key of the public notification URL, or "
 			+ "ROTATES it. The old key stops working immediately, so the new URL must be registered in the provider's portal. The response "
@@ -129,6 +136,7 @@ public class TenantGatewayController {
 	}
 
 	@PostMapping("/{publicId}/disable")
+	@RequiresPermission("gateways:write")
 	@Operation(summary = "Disable a tenant gateway")
 	public TenantGatewayResponse disable(@PathVariable UUID tenantPublicId, @PathVariable UUID publicId) {
 		return view(tenantPublicId, disableTenantGateway.execute(tenantPublicId, publicId));

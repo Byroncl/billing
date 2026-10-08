@@ -1,5 +1,6 @@
 package com.kodicia.billing.configurations.controller;
 
+import com.kodicia.billing.roles.RequiresPermission;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
@@ -32,12 +33,14 @@ public class TenantLimitsController {
 	}
 
 	@GetMapping
+	@RequiresPermission("limits:read")
 	@Operation(summary = "Get a tenant's limits")
 	public TenantLimitsResponse get(@PathVariable UUID tenantPublicId) {
 		return TenantLimitsResponse.from(tenantPublicId, getLimits.execute(tenantPublicId));
 	}
 
 	@PutMapping
+	@RequiresPermission("limits:write")
 	@Operation(summary = "Replace a tenant's limits")
 	public TenantLimitsResponse put(@PathVariable UUID tenantPublicId,
 			@Valid @RequestBody PutTenantLimitsRequest request) {

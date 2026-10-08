@@ -114,9 +114,27 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 		return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
 	}
 
-	@ExceptionHandler(com.kodicia.billing.platform.domain.SelfLockoutException.class)
-	ProblemDetail handleSelfLockout(com.kodicia.billing.platform.domain.SelfLockoutException ex) {
-		return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
+	/**
+	 * The roles domain (T40b2), coordinator-approved table: not found (role, user) 404; an invalid role definition or an
+	 * assignment that is not allowed 422; a name that is taken, a role in use, a system role and the last active SUPER_ADMIN
+	 * 409. The detail is the fixed text of each exception (a constant or one of the fixed rule texts of {@code RoleService}
+	 * and {@code UserRoleAdminService}): never the input, never an internal id.
+	 */
+	@ExceptionHandler(com.kodicia.billing.roles.domain.RoleDomainException.class)
+	ProblemDetail handleRoleDomain(com.kodicia.billing.roles.domain.RoleDomainException ex) {
+		HttpStatus status;
+		if (ex instanceof com.kodicia.billing.roles.domain.RoleNotFoundException
+				|| ex instanceof com.kodicia.billing.roles.domain.RoleUserNotFoundException) {
+			status = HttpStatus.NOT_FOUND;
+		}
+		else if (ex instanceof com.kodicia.billing.roles.domain.InvalidRoleException
+				|| ex instanceof com.kodicia.billing.roles.domain.RoleAssignmentNotAllowedException) {
+			status = HttpStatus.UNPROCESSABLE_ENTITY;
+		}
+		else {
+			status = HttpStatus.CONFLICT; // name taken, role in use, system role, last active SUPER_ADMIN
+		}
+		return ProblemDetail.forStatusAndDetail(status, ex.getMessage());
 	}
 
 	@ExceptionHandler(com.kodicia.billing.auth.MissingScopeException.class)

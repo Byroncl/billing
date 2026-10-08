@@ -120,20 +120,10 @@ public class RoleService {
 		if (role.system()) {
 			throw new SystemRoleImmutableException();
 		}
-		String cleanName = cleanName(name);
-		String cleanDescription = cleanDescription(description);
+		cleanName(name); // same order of checks as before: name, description, permissions, then the writes
+		cleanDescription(description);
 		List<Permission> wanted = resolve(role.scope(), permissionCodes);
-		ensureNameFree(role.scope(), role.tenantId(), cleanName, role.id());
-		boolean updated;
-		try {
-			updated = roles.update(role.id(), role.version(), cleanName, cleanDescription, clock.instant());
-		}
-		catch (DuplicateKeyException e) {
-			throw new RoleNameTakenException();
-		}
-		if (!updated) {
-			throw new OptimisticLockingFailureException("The role was changed by someone else.");
-		}
+		applyDetails(role, name, description);
 		Map<String, Long> current = roles.grants(role.id());
 		Set<Long> wantedIds = new LinkedHashSet<>();
 		for (Permission permission : wanted) {
@@ -148,6 +138,34 @@ public class RoleService {
 			}
 		}
 		return roles.findByPublicId(publicId).orElseThrow(RoleNotFoundException::new);
+	}
+
+	/** Replaces only the name and the description of a custom role; its permissions (even inactive ones) are left as they are. */
+	@Transactional
+	public Role updateCustomRoleDetails(UUID publicId, String name, String description) {
+		Role role = roles.findByPublicId(publicId).orElseThrow(RoleNotFoundException::new);
+		if (role.system()) {
+			throw new SystemRoleImmutableException();
+		}
+		applyDetails(role, name, description);
+		return roles.findByPublicId(publicId).orElseThrow(RoleNotFoundException::new);
+	}
+
+	/** Validates and writes name and description of a custom role (version checked). */
+	private void applyDetails(Role role, String name, String description) {
+		String cleanName = cleanName(name);
+		String cleanDescription = cleanDescription(description);
+		ensureNameFree(role.scope(), role.tenantId(), cleanName, role.id());
+		boolean updated;
+		try {
+			updated = roles.update(role.id(), role.version(), cleanName, cleanDescription, clock.instant());
+		}
+		catch (DuplicateKeyException e) {
+			throw new RoleNameTakenException();
+		}
+		if (!updated) {
+			throw new OptimisticLockingFailureException("The role was changed by someone else.");
+		}
 	}
 
 	/** Deletes a custom role and its permission links; refused for system roles and for roles that are still assigned. */

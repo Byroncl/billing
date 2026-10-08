@@ -9,7 +9,6 @@ import com.kodicia.billing.roles.repository.RoleAssignmentRepository;
 import com.kodicia.billing.roles.repository.RoleRepository;
 import java.util.List;
 import java.util.UUID;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -22,8 +21,11 @@ import org.springframework.transaction.annotation.Transactional;
  * <li>assigning twice is a no-op (the result says whether a row was added); unassigning something not held is a no-op.</li>
  * </ul>
  * The checks live here because a database cannot express "global or my own tenant" portably (see V26); the database still
- * refuses the scope mixes by itself. The rules "the last SUPER_ADMIN cannot be demoted" and the audit rows are T40b.
- * Each assignment is one statement, so a lost race with a concurrent identical assignment is treated as already assigned.
+ * refuses the scope mixes by itself.
+ * Each assignment is one set-based statement that ends in {@code on conflict do nothing}: a concurrent identical assignment
+ * that wins the race is skipped by the database (reported as "already assigned") and raises NO exception, so a caller inside a
+ * PostgreSQL transaction is never left with an aborted transaction. The last SUPER_ADMIN rule and the audit rows live in the
+ * API services ({@code UserRoleAdminService}), not here: this class is the raw, unguarded operation.
  */
 @Service
 public class RoleAssignmentService {
@@ -45,12 +47,7 @@ public class RoleAssignmentService {
 		if (!assignments.platformUserExists(platformUserId)) {
 			throw new RoleUserNotFoundException();
 		}
-		try {
-			return assignments.assignPlatform(platformUserId, role.id());
-		}
-		catch (DuplicateKeyException e) {
-			return false;
-		}
+		return assignments.assignPlatform(platformUserId, role.id());
 	}
 
 	/** True when the user held the role and it was removed. */
@@ -68,12 +65,7 @@ public class RoleAssignmentService {
 		if (role.tenantId() != null && !role.tenantId().equals(userTenant)) {
 			throw new RoleAssignmentNotAllowedException("The role belongs to another tenant.");
 		}
-		try {
-			return assignments.assignTenantUser(userId, role.id());
-		}
-		catch (DuplicateKeyException e) {
-			return false;
-		}
+		return assignments.assignTenantUser(userId, role.id());
 	}
 
 	public boolean unassignTenantUserRole(Long userId, UUID rolePublicId) {

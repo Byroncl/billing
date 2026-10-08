@@ -8,6 +8,7 @@ import com.kodicia.billing.transactions.dto.TransactionFilter;
 import com.kodicia.billing.transactions.dto.TransactionPageRequests;
 import com.kodicia.billing.transactions.usecase.GetAdminTransaction;
 import com.kodicia.billing.transactions.usecase.ListAdminTransactions;
+import com.kodicia.billing.roles.RequiresPermission;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -38,6 +39,7 @@ public class AdminTransactionController {
 	}
 
 	@GetMapping
+	@RequiresPermission("transactions:read")
 	@Operation(summary = "List transactions of all tenants", description = "Paginated list of the transactions of every tenant "
 			+ "(or of one with `tenantPublicId`; 404 when the tenant does not exist). Each item carries the tenant (`tenantPublicId`, "
 			+ "`tenantName`, `tenantSlug`) and the transaction fields, and `hasPaymentLink` says whether a payment link exists: the "
@@ -68,6 +70,7 @@ public class AdminTransactionController {
 	}
 
 	@GetMapping("/{publicId}")
+	@RequiresPermission("transactions:read")
 	@Operation(summary = "Get a transaction of any tenant with its timeline", description = "The same item as the list plus `events`: "
 			+ "the status timeline, oldest first, identical to what the merchant sees. Never returns the payment link.")
 	public AdminTransactionDetailResponse get(

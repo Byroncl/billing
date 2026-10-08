@@ -46,7 +46,18 @@ public class AdminAuditService {
 	@Transactional(propagation = Propagation.MANDATORY)
 	public void record(Long platformUserId, AdminAction action, AuditTargetType targetType, UUID targetPublicId,
 			AuditResult result) {
-		log.save(AdminAuditLog.create(platformUserId, action, targetType, targetPublicId, result, clock.instant()));
+		record(platformUserId, action, targetType, targetPublicId, null, result);
+	}
+
+	/**
+	 * The same, for an action that names a second object: a role assignment is aimed at the user ({@code targetPublicId})
+	 * and carries the role as {@code relatedPublicId} (T40b2). The five-argument form above stays exactly as it was.
+	 */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public void record(Long platformUserId, AdminAction action, AuditTargetType targetType, UUID targetPublicId,
+			UUID relatedPublicId, AuditResult result) {
+		log.save(AdminAuditLog.create(platformUserId, action, targetType, targetPublicId, relatedPublicId, result,
+				clock.instant()));
 		if (result == AuditResult.OK) {
 			KodiciaMetrics.adminAction(action.name());
 		}

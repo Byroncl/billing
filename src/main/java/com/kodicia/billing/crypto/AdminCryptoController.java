@@ -1,5 +1,6 @@
 package com.kodicia.billing.crypto;
 
+import com.kodicia.billing.roles.RequiresPermission;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -32,6 +33,7 @@ public class AdminCryptoController {
 	}
 
 	@GetMapping("/status")
+	@RequiresPermission("crypto:read")
 	@Operation(summary = "Key rotation status", description = "The configured key ids (ids only, never key material), the "
 			+ "active key id (the one new secrets are encrypted under) and, for every encrypted column, the exact number of stored "
 			+ "values per key id, including `legacy` (written before key rotation existed, read with `k0`) and `unknown` (a key id "
@@ -45,6 +47,7 @@ public class AdminCryptoController {
 
 	@PostMapping("/reencrypt")
 	@ResponseStatus(HttpStatus.ACCEPTED)
+	@RequiresPermission("crypto:rotate")
 	@Operation(summary = "Start a re-encryption run", description = "Re-encrypts every stored secret that is not under the active "
 			+ "key, one registered column at a time, in batches, in the background (the call returns at once with `202` and the run; "
 			+ "poll `GET /api/v1/admin/crypto/status`). Each value is decrypted, encrypted under the active key, VERIFIED by decrypting "
@@ -63,6 +66,7 @@ public class AdminCryptoController {
 	}
 
 	@PostMapping("/reencrypt/cancel")
+	@RequiresPermission("crypto:rotate")
 	@Operation(summary = "Cancel the active re-encryption run", description = "Asks the active run to stop after its current batch "
 			+ "(the run ends as CANCELED at the next batch boundary; rows already re-encrypted stay re-encrypted and the rest is "
 			+ "untouched, so a new run can continue). Idempotent while the run is still active. `409` when no run is active.")

@@ -20,7 +20,8 @@ public class HookMeters implements MeterBinder {
 			"connection_error", "skipped");
 	static final List<String> LOGIN_KINDS = List.of("platform", "tenant");
 	/** The names of {@code AdminAction} (a test keeps the two in step). */
-	static final List<String> ADMIN_ACTIONS = List.of("OUTBOX_RETRY", "OUTBOX_CANCEL", "WEBHOOK_REDELIVER");
+	static final List<String> ADMIN_ACTIONS = List.of("OUTBOX_RETRY", "OUTBOX_CANCEL", "WEBHOOK_REDELIVER", "ROLE_CREATE",
+			"ROLE_UPDATE", "ROLE_DELETE", "ROLE_ASSIGN", "ROLE_UNASSIGN");
 
 	@Override
 	public void bindTo(MeterRegistry registry) {

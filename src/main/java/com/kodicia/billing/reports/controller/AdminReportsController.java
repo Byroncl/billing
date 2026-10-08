@@ -9,6 +9,7 @@ import com.kodicia.billing.reports.dto.TimeseriesResponse;
 import com.kodicia.billing.reports.service.AdminReportsService;
 import com.kodicia.billing.reports.service.Granularity;
 import com.kodicia.billing.reports.service.ReportRange;
+import com.kodicia.billing.roles.RequiresPermission;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -47,6 +48,7 @@ public class AdminReportsController {
 	}
 
 	@GetMapping("/summary")
+	@RequiresPermission("reports:read")
 	@Operation(summary = "Summary of the period", description = "Count and USD amount per status (`pending` = every in-flight status: PENDING, QUEUED, AWAITING_PAYMENT; "
 			+ "`approved`, `declined`, `failed`, `canceled`, `expired`), the total count, the approved amount, the approval rate and the average approved "
 			+ "ticket." + TENANT + RANGE)
@@ -59,6 +61,7 @@ public class AdminReportsController {
 	}
 
 	@GetMapping("/timeseries")
+	@RequiresPermission("reports:read")
 	@Operation(summary = "Transactions per day or month", description = "Buckets in America/Guayaquil with the "
 			+ "transaction count, approved count and approved USD amount. Empty buckets are included with zeros so "
 			+ "charts have no gaps; at most 366 buckets (400 otherwise)." + TENANT + RANGE)
@@ -74,6 +77,7 @@ public class AdminReportsController {
 	}
 
 	@GetMapping("/by-gateway")
+	@RequiresPermission("reports:read")
 	@Operation(summary = "Summary grouped by gateway", description = "The same figures as the summary, one entry per "
 			+ "gateway code that has transactions in the period (a gateway shared by several tenants is one entry)."
 			+ TENANT + RANGE)
@@ -86,6 +90,7 @@ public class AdminReportsController {
 	}
 
 	@GetMapping("/by-tenant")
+	@RequiresPermission("reports:read")
 	@Operation(summary = "Ranking of tenants", description = "The top tenants of the period ordered by approved USD "
 			+ "amount (descending) and then by name, with their count and amount per status, approved amount and "
 			+ "approval rate. Only tenants with transactions in the period appear." + RANGE)
@@ -100,6 +105,7 @@ public class AdminReportsController {
 	}
 
 	@GetMapping("/overview")
+	@RequiresPermission("reports:read")
 	@Operation(summary = "Platform overview", description = "Tenants by flag (total, active, inactive, blocked), the "
 			+ "current Guayaquil month's totals over all tenants (count, approved count and amount, approval rate), "
 			+ "today's count and approved amount, and the number of transactions still in flight (PENDING, QUEUED, AWAITING_PAYMENT) for more than "
@@ -109,6 +115,7 @@ public class AdminReportsController {
 	}
 
 	@GetMapping("/limits-alerts")
+	@RequiresPermission("reports:read")
 	@Operation(summary = "Tenants close to or over their monthly limits", description = "Tenants that have a monthly "
 			+ "limit configured and whose usage of the monthly transaction count or amount in the current Guayaquil "
 			+ "month is at least `threshold` percent. Each entry carries the same `monthlyCount` and `monthlyAmount` "

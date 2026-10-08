@@ -34,9 +34,15 @@ node "$E2E_DIR/driver.mjs" --phase 2 || rc2=$?
 rc3=0
 bash "$E2E_DIR/scenario10-support-tools.sh" || rc3=$?
 
-if [[ $rc1 == 0 && $rc2 == 0 && $rc3 == 0 ]]; then
-  echo "E2E: all 10 scenarios passed"
+# Scenario 12 (bash and curl, T40b2: roles and permissions) runs after the others (number 11 is reserved for the refunds
+# scenario of another line of work). It logs in with a bounded retry on 429, creates its own users and roles with unique names,
+# and deactivates them at the end, so it can run again on a used stack. It always runs; any FAIL makes the exit code non-zero.
+rc4=0
+bash "$(dirname "$0")/scenario12-roles-permissions.sh" || rc4=$?
+
+if [[ $rc1 == 0 && $rc2 == 0 && $rc3 == 0 && $rc4 == 0 ]]; then
+  echo "E2E: all scenarios passed (1 to 10 and 12)"
   exit 0
 fi
-echo "E2E: FAILED (phase 1 exit code $rc1, phase 2 exit code $rc2, scenario 10 exit code $rc3)"
+echo "E2E: FAILED (phase 1 exit code $rc1, phase 2 exit code $rc2, scenario 10 exit code $rc3, scenario 12 exit code $rc4)"
 exit 1

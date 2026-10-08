@@ -43,7 +43,22 @@ class OpenApiConfig {
 				"Internal API for the dashboard: tenants, gateways, users, API keys, settings, limits and platform "
 						+ "users. Every endpoint requires `Authorization: Bearer <accessToken>` with a **platform** "
 						+ "token (log in at `POST /api/v1/auth/platform/login`); a tenant token is refused with 403. "
-						+ "Tokens are short-lived; deactivating or blocking a platform user cuts it off immediately.",
+						+ "Tokens are short-lived; deactivating or blocking a platform user cuts it off immediately.\n\n"
+							+ "**Permissions:** every operation also needs a permission (`resource:action`, for example `tenants:write`) "
+							+ "granted through the roles of the platform user; the code is shown on each operation (extension "
+							+ "`x-required-permission`, generated from the code, and in its description). A user whose roles do not "
+							+ "grant it gets `403` with the fixed detail `The required permission is missing.` and the property "
+							+ "`requiredPermission`. Roles are read on every request (no cache), so a role change applies to the next "
+							+ "call with the same token. An endpoint that has no permission mapped is denied by default.\n\n"
+							+ "**Roles:** permissions are grouped in roles. The system roles (`SUPER_ADMIN`, `SUPPORT`, `FINANCE`, `READ_ONLY` for "
+							+ "staff; `OWNER`, `ADMIN`, `FINANCE`, `VIEWER` for tenants) come from the application and can never be changed "
+							+ "or deleted through the API; custom roles are managed under `/api/v1/admin/roles` and given to users with "
+							+ "`PUT /api/v1/platform-users/{publicId}/roles` and "
+							+ "`PUT /api/v1/tenants/{tenantPublicId}/users/{userPublicId}/roles`. A new platform user gets `READ_ONLY` and a "
+							+ "new tenant user `VIEWER` unless `roleIds` says otherwise. The last ACTIVE (active and not blocked) holder of "
+							+ "`SUPER_ADMIN` can never lose the role, be deactivated or be blocked (409). Every role and assignment change "
+							+ "is audited. The API has no deletion at all except one: `DELETE /api/v1/admin/roles/{publicId}`, which removes "
+							+ "a custom role nobody holds.",
 				PlatformAuthenticationFilter.PROTECTED_PREFIXES.stream().map(prefix -> prefix + "/**")
 						.toArray(String[]::new),
 				schemes(BEARER_AUTH,
@@ -171,6 +186,7 @@ class OpenApiConfig {
 			Map<String, SecurityScheme> schemes) {
 		String documented = description + "\n\n" + RATE_LIMITS + " " + RATE_LIMIT_DETAILS.getOrDefault(name, "");
 		return GroupedOpenApi.builder().group(name).displayName(displayName).pathsToMatch(paths)
+				.addOperationCustomizer(new RequiredPermissionCustomizer())
 				.addOpenApiCustomizer(info(documented))
 				.addOpenApiCustomizer(security(schemes))
 				.addOpenApiCustomizer(new ProblemResponsesCustomizer(name)).build();

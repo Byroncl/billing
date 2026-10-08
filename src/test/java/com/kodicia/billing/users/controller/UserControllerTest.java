@@ -74,6 +74,8 @@ class UserControllerTest {
 	BlockUser blockUser;
 	@MockitoBean
 	UnblockUser unblockUser;
+	@MockitoBean
+	com.kodicia.billing.roles.service.RoleNameLookup roleNames;
 
 	private static User ana() {
 		User user = User.create(7L, "ana@example.com", "$2a$10$SECRETHASHVALUE", "Ana", "Lopez", "555",
@@ -89,7 +91,7 @@ class UserControllerTest {
 	@Test
 	void createReturns201WithBodyAndNeverLeaksPasswordOrNumericId() throws Exception {
 		User user = ana();
-		when(createUser.execute(TENANT, "ana@example.com", "secret-pass", "Ana", "Lopez", "555", "http://p/a.png"))
+		when(createUser.execute(TENANT, "ana@example.com", "secret-pass", "Ana", "Lopez", "555", "http://p/a.png", null))
 				.thenReturn(user);
 
 		mvc.perform(post(BASE, TENANT).contentType(MediaType.APPLICATION_JSON).content(CREATE_BODY))
@@ -133,12 +135,12 @@ class UserControllerTest {
 					.andExpect(status().isBadRequest())
 					.andExpect(jsonPath("$.status").value(400));
 		}
-		verify(createUser, never()).execute(any(), any(), any(), any(), any(), any(), any());
+		verify(createUser, never()).execute(any(), any(), any(), any(), any(), any(), any(), any());
 	}
 
 	@Test
 	void createAcceptsPasswordOfExactly72Characters() throws Exception {
-		when(createUser.execute(any(), any(), any(), any(), any(), any(), any())).thenReturn(ana());
+		when(createUser.execute(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(ana());
 
 		mvc.perform(post(BASE, TENANT).contentType(MediaType.APPLICATION_JSON).content(
 				"{\"email\":\"a@b.com\",\"password\":\"" + "x".repeat(72) + "\",\"firstName\":\"A\",\"lastName\":\"B\"}"))
@@ -147,7 +149,7 @@ class UserControllerTest {
 
 	@Test
 	void createWithDuplicateEmailReturns409() throws Exception {
-		when(createUser.execute(any(), any(), any(), any(), any(), any(), any()))
+		when(createUser.execute(any(), any(), any(), any(), any(), any(), any(), any()))
 				.thenThrow(new DuplicateUserEmailException("ana@example.com"));
 
 		mvc.perform(post(BASE, TENANT).contentType(MediaType.APPLICATION_JSON).content(CREATE_BODY))
@@ -157,7 +159,7 @@ class UserControllerTest {
 
 	@Test
 	void createUnderUnknownTenantReturns404() throws Exception {
-		when(createUser.execute(any(), any(), any(), any(), any(), any(), any()))
+		when(createUser.execute(any(), any(), any(), any(), any(), any(), any(), any()))
 				.thenThrow(new TenantNotFoundException(TENANT));
 
 		mvc.perform(post(BASE, TENANT).contentType(MediaType.APPLICATION_JSON).content(CREATE_BODY))

@@ -3,6 +3,9 @@ package com.kodicia.billing.roles.repository;
 import com.kodicia.billing.roles.domain.PermissionScope;
 import com.kodicia.billing.roles.domain.Role;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -80,18 +83,63 @@ public class RoleRepository {
 		return result;
 	}
 
-	/** Adds the link when absent; false when it already existed. A scope mismatch is refused by the database. */
+	/**
+	 * Adds the link when absent; false when it already existed. A scope mismatch is refused by the database. A concurrent
+	 * identical grant that wins the race for the primary key is skipped by {@code on conflict do nothing}, so no unique
+	 * violation is raised (it would abort a PostgreSQL transaction) and the caller just sees "already there".
+	 */
 	public boolean grant(long roleId, long permissionId) {
-		try {
-			return jdbc.update("insert into role_permissions (role_id, role_scope, permission_id, permission_scope) "
-					+ "select r.id, r.scope, p.id, p.scope from roles r cross join permissions p "
-					+ "where r.id = ? and p.id = ? and not exists (select 1 from role_permissions x "
-					+ "where x.role_id = r.id and x.permission_id = p.id)", roleId, permissionId) > 0;
+		return jdbc.update("insert into role_permissions (role_id, role_scope, permission_id, permission_scope) "
+				+ "select r.id, r.scope, p.id, p.scope from roles r cross join permissions p "
+				+ "where r.id = ? and p.id = ? and not exists (select 1 from role_permissions x "
+				+ "where x.role_id = r.id and x.permission_id = p.id) on conflict do nothing", roleId, permissionId) > 0;
+	}
+
+	/**
+	 * Roles for the list API, system roles first: filtered by scope and, with a tenant, the roles a user of that tenant may hold
+	 * (global TENANT roles plus the tenant's own custom roles).
+	 */
+	public List<Role> list(PermissionScope scope, Long tenantId) {
+		StringBuilder sql = new StringBuilder("select " + RoleRows.COLUMNS + " from roles r where 1 = 1");
+		List<Object> args = new ArrayList<>();
+		if (scope != null) {
+			sql.append(" and r.scope = ?");
+			args.add(scope.name());
 		}
-		catch (DuplicateKeyException e) {
-			// A concurrent identical grant won the race for the primary key: the link exists, which is all that matters.
-			return false;
+		if (tenantId != null) {
+			sql.append(" and r.scope = 'TENANT' and (r.tenant_key = 0 or r.tenant_key = ?)");
+			args.add(tenantId);
 		}
+		sql.append(" order by r.scope, r.is_system desc, r.name_key, r.id");
+		return jdbc.query(sql.toString(), RoleRows.MAPPER, args.toArray());
+	}
+
+	/** Permission codes (sorted) of each role in {@code roleIds}, in ONE statement; a role with none is absent. */
+	public Map<Long, List<String>> codesOf(Collection<Long> roleIds) {
+		Map<Long, List<String>> result = new LinkedHashMap<>();
+		if (roleIds.isEmpty()) {
+			return result;
+		}
+		String placeholders = String.join(", ", Collections.nCopies(roleIds.size(), "?"));
+		jdbc.query("select rp.role_id as rid, p.code as code from role_permissions rp join permissions p on p.id = rp.permission_id "
+				+ "where rp.role_id in (" + placeholders + ") order by p.code", rs -> {
+					result.computeIfAbsent(rs.getLong("rid"), k -> new ArrayList<>()).add(rs.getString("code"));
+				}, roleIds.toArray());
+		return result;
+	}
+
+	/** Public id of each tenant in {@code tenantIds}, in ONE statement. */
+	public Map<Long, UUID> tenantPublicIds(Collection<Long> tenantIds) {
+		Map<Long, UUID> result = new LinkedHashMap<>();
+		if (tenantIds.isEmpty()) {
+			return result;
+		}
+		String placeholders = String.join(", ", Collections.nCopies(tenantIds.size(), "?"));
+		jdbc.query("select id, public_id from tenants where id in (" + placeholders + ")",
+				rs -> {
+					result.put(rs.getLong("id"), rs.getObject("public_id", UUID.class));
+				}, tenantIds.toArray());
+		return result;
 	}
 
 	public int revoke(long roleId, long permissionId) {

@@ -1,5 +1,6 @@
 package com.kodicia.billing.configurations.controller;
 
+import com.kodicia.billing.roles.RequiresPermission;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
@@ -26,6 +27,7 @@ public class WebhookSecretController {
 	}
 
 	@PostMapping
+	@RequiresPermission("settings:write")
 	@Operation(summary = "Generate or rotate the webhook signing secret (returned only once)")
 	public ResponseEntity<WebhookSecretResponse> generate(@PathVariable UUID tenantPublicId) {
 		RotateWebhookSecret.Generated generated = rotate.execute(tenantPublicId);

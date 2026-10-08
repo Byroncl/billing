@@ -23,11 +23,13 @@ abstract class GatewayNotificationAdminBase extends PayphoneTestSupport {
 	AccessTokenService accessTokens;
 	@Autowired
 	PasswordEncoder encoder;
+	@Autowired
+	com.kodicia.billing.roles.service.RoleAssignmentService roleAssignments;
 
 	final tools.jackson.databind.ObjectMapper mapper = new tools.jackson.databind.ObjectMapper();
 
 	AdminTokens adminTokens() {
-		return new AdminTokens(platformUsers, accessTokens, encoder);
+		return new AdminTokens(platformUsers, accessTokens, encoder, roleAssignments);
 	}
 
 	String bearer() {

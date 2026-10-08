@@ -49,6 +49,8 @@ class PlatformUsersFlowTest {
 	PasswordEncoder encoder;
 	@Autowired
 	EntityManager em;
+	@Autowired
+	org.springframework.jdbc.core.JdbcTemplate jdbc;
 
 	private final JsonMapper json = JsonMapper.builder().build();
 	PlatformUser caller;
@@ -268,10 +270,21 @@ class PlatformUsersFlowTest {
 		}
 	}
 
-	// ---------------- no self lock-out ----------------
+	// ---------------- last SUPER_ADMIN rule (T40b2 replaced the old "no self lock-out" rule) ----------------
+
+	/** Makes every other holder of SUPER_ADMIN inactive inside this (rolled back) transaction: the caller is the only one. */
+	private void callerIsTheOnlyActiveSuperAdmin() {
+		em.flush();
+		jdbc.update("update platform_users set is_active = false where id <> ? and id in (select ur.platform_user_id from "
+				+ "platform_user_roles ur join roles r on r.id = ur.role_id where r.public_id = ?)", caller.getId(),
+				com.kodicia.billing.roles.domain.SystemRoles.PLATFORM_SUPER_ADMIN);
+		em.clear();
+		caller = repository.findById(caller.getId()).orElseThrow();
+	}
 
 	@Test
-	void aPlatformUserCannotDeactivateOrBlockItself() throws Exception {
+	void theOnlyActiveSuperAdminCannotDeactivateOrBlockItself() throws Exception {
+		callerIsTheOnlyActiveSuperAdmin();
 		String self = BASE + "/" + caller.getPublicId();
 
 		mvc.perform(post(self + "/deactivate")).andExpect(status().isConflict());
@@ -290,7 +303,22 @@ class PlatformUsersFlowTest {
 	}
 
 	@Test
-	void theSelfLockoutGuardComparesTheTokenSubjectNotTheUrlSpelling() throws Exception {
+	void aSuperAdminMayDeactivateOrBlockItselfWhenAnotherActiveSuperAdminExists() throws Exception {
+		callerIsTheOnlyActiveSuperAdmin();
+		PlatformUser other = repository.saveAndFlush(PlatformUser.create("other-" + UUID.randomUUID() + "@kodicia.com", "HASH", "Oth", "Er"));
+		String otherToken = admin.tokenFor(other); // gives it SUPER_ADMIN
+		String self = BASE + "/" + caller.getPublicId();
+
+		mvc.perform(post(self + "/deactivate")).andExpect(status().isOk()).andExpect(jsonPath("$.active").value(false));
+		// the new last one is now protected, even from itself
+		String otherSelf = BASE + "/" + other.getPublicId();
+		mvc.perform(post(otherSelf + "/deactivate").header("Authorization", "Bearer " + otherToken)).andExpect(status().isConflict());
+		mvc.perform(post(otherSelf + "/block").header("Authorization", "Bearer " + otherToken)).andExpect(status().isConflict());
+	}
+
+	@Test
+	void theLastSuperAdminGuardIgnoresTheUrlSpelling() throws Exception {
+		callerIsTheOnlyActiveSuperAdmin();
 		String upper = BASE + "/" + caller.getPublicId().toString().toUpperCase();
 		mvc.perform(post(upper + "/deactivate")).andExpect(status().isConflict());
 		mvc.perform(post(upper + "/block")).andExpect(status().isConflict());

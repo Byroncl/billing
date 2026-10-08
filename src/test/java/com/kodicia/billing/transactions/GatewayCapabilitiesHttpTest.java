@@ -40,9 +40,11 @@ public class GatewayCapabilitiesHttpTest extends TransactionsTestSupport {
 	AccessTokenService accessTokens;
 	@Autowired
 	PasswordEncoder encoder;
+	@Autowired
+	com.kodicia.billing.roles.service.RoleAssignmentService roleAssignments;
 
 	private String bearer() {
-		return new AdminTokens(platformUsers, accessTokens, encoder).bearer();
+		return new AdminTokens(platformUsers, accessTokens, encoder, roleAssignments).bearer();
 	}
 
 	private ResultActions merchantList(String apiKey) throws Exception {

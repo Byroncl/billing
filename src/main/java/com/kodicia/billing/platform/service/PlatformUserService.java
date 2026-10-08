@@ -34,6 +34,11 @@ public class PlatformUserService {
 		return repository.findByPublicId(publicId).orElseThrow(() -> new PlatformUserNotFoundException(publicId));
 	}
 
+	/** The user under a row lock, for the operations that can reduce the active SUPER_ADMIN holders; needs a transaction. */
+	public PlatformUser findForUpdateOrThrow(UUID publicId) {
+		return repository.findByPublicIdForUpdate(publicId).orElseThrow(() -> new PlatformUserNotFoundException(publicId));
+	}
+
 	public Page<PlatformUser> search(PlatformUserFilter filter, Pageable pageable) {
 		return repository.findAll(PlatformUserSpecifications.from(filter), pageable);
 	}

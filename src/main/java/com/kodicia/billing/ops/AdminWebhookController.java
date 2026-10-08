@@ -1,6 +1,7 @@
 package com.kodicia.billing.ops;
 
 import com.kodicia.billing.auth.PlatformContext;
+import com.kodicia.billing.roles.RequiresPermission;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -31,6 +32,7 @@ public class AdminWebhookController {
 	}
 
 	@GetMapping
+	@RequiresPermission("ops:read")
 	@Operation(summary = "List the webhook delivery attempts of a transaction", description = "Every attempt to deliver the signed "
 			+ "webhook of the transaction of any tenant, oldest first (the most recent 200 at most): `attemptNo`, `eventType`, "
 			+ "`outcome`, `httpStatus` (only when the receiver answered), `durationMs`, `occurredAt` and the `eventId`. Never the "
@@ -41,6 +43,7 @@ public class AdminWebhookController {
 
 	@PostMapping("/redeliver")
 	@ResponseStatus(HttpStatus.ACCEPTED)
+	@RequiresPermission("ops:write")
 	@Operation(summary = "Deliver the webhook of a transaction again", description = "Same rules as the merchant call, for any "
 			+ "tenant: the transaction must have a final status and its webhook job must be DONE or DEAD (409 while it is "
 			+ "PENDING or PROCESSING, or when it was skipped or canceled). The SAME event (same `Kodicia-Event-Id`) is sent with "

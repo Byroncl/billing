@@ -14,6 +14,7 @@ throwaway.
 | `up.sh`, `seed.sh`, `run-e2e.sh`, `demo.sh`, `down.sh` | The sequence (see below). |
 | `seed-real.sh` | For YOU only: seeds your own stack against the real Payphone. The harness never runs it. |
 | `driver.mjs`, `jsonx.mjs`, `lib.sh` | The scenario driver (node), a tiny JSON helper (no `jq` needed) and shared shell helpers. |
+| `scenario10-support-tools.sh`, `scenario12-roles-permissions.sh` | The two bash and curl scenarios run by `run-e2e.sh` after the driver (number 11 is reserved for the refunds scenario of another line of work). |
 | `.env.e2e`, `.session.json`, `.demo.pid` | Generated, mode 600, git-ignored, deleted by `down.sh`. |
 
 Ports, all on `127.0.0.1` only: database `5434`, application `8082`, fake Payphone `8090`, demo page `8099`.
@@ -26,7 +27,7 @@ Container names: `kodicia-e2e-db`, `kodicia-e2e-app`, `kodicia-e2e-payphone-fake
 ```
 bash dev-tools/e2e/up.sh        # check ports, generate .env.e2e, build, start, wait until healthy
 bash dev-tools/e2e/seed.sh      # tenant, settings, API key, PAYPHONE gateway (fake credentials), .session.json
-bash dev-tools/e2e/run-e2e.sh   # 10 scenarios (1 to 9 node, 10 bash), PASS/FAIL per line, exit code 1 on any FAIL (about 3 min; recreates the app container once)
+bash dev-tools/e2e/run-e2e.sh   # scenarios 1 to 10 and 12 (1 to 9 node, 10 and 12 bash; 11 is reserved), PASS/FAIL per line, exit code 1 on any FAIL (about 3 min; recreates the app container once)
 bash dev-tools/e2e/demo.sh      # optional: serve the widget demo page and print api-base, public key and a fresh token
 bash dev-tools/e2e/down.sh      # stop the demo, remove containers, network, volume and generated files
 ```
@@ -134,6 +135,25 @@ header must be sent) and a stub window.
    request is blocked before it is sent): it is covered by `WebhookRedeliveryCommittedTest` and `WebhookJobHandlerTest`.
    To point the script at another throwaway stack set `E2E_PROJECT`, `E2E_COMPOSE_FILE`, `E2E_ENV_FILE`, `E2E_APP_PORT` and
    `E2E_FAKE_PORT` (the defaults are this harness).
+
+12. EXTRA, roles and permissions (T40b2), `scenario12-roles-permissions.sh` (bash and curl only, run by `run-e2e.sh` last, after scenario 10;
+   number 11 is reserved). It logs in as the harness admin with a bounded retry on `429` (honouring `Retry-After`, capped at 70 s, six
+   attempts, because scenario 8 may have emptied the per-IP login bucket) and creates its OWN users and roles with a unique name
+   per run through the real admin API, so it can run again on a used stack: (a) a `SUPPORT` platform user created with `roleIds`
+   (the id comes from `GET /api/v1/admin/roles?scope=PLATFORM`) logs in, gets `200` on `GET /api/v1/admin/ops/outbox/summary` and
+   `403` with `requiredPermission` = `tenants:write` on `POST /api/v1/tenants`; (b) the admin assigns `READ_ONLY` only (the ops read
+   still works, a write is `403`), then `FINANCE` (the ops read is `403` with `ops:read`, transactions are readable): every change takes
+   effect on the NEXT request with the SAME token; (c) the harness admin is the only active `SUPER_ADMIN`, so a dedicated OPERATOR (a
+   custom role with `platform-users:read|write`, NOT a SUPER_ADMIN) and the admin itself try to demote it (`PUT .../roles`, also with
+   `[]`), deactivate it and block it: every attempt is `409` with the fixed text; if a build ever answered `200` the operator restores
+   the admin at once and the scenario fails; with a second `SUPER_ADMIN` the demotion of one succeeds, a `SUPER_ADMIN` may deactivate
+   ITSELF, and the remaining one is protected again; (d) a `TENANT` role with a `PLATFORM` permission, a `PLATFORM` role with a
+   `TENANT`-only permission and a `TENANT` role given to a platform user are `422` and change nothing; the single `DELETE` of the
+   API (`204`) removes an unassigned custom role, and a system role or an assigned role is `409`. It also checks the audit trail
+   (`ROLE_CREATE`, `ROLE_ASSIGN`, `ROLE_UNASSIGN`, `ROLE_DELETE` rows, no names or permission codes in them) and a user created without
+   `roleIds` gets `READ_ONLY` (`[]` means no role). There is no failing login in this scenario, so no lockout can touch the admin.
+   At the end every user it created is deactivated and its operator role deleted (inactive users never count as `SUPER_ADMIN` holders;
+   leftovers of a failed run, active users named `e2e-roles-*`, are deactivated at the start of the next run).
 
 ### E2E rate limits (T36a/T36b) in the stack
 

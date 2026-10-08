@@ -1,6 +1,7 @@
 package com.kodicia.billing.ops;
 
 import com.kodicia.billing.shared.PageResponse;
+import com.kodicia.billing.roles.RequiresPermission;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -28,6 +29,7 @@ public class AdminAuditController {
 	}
 
 	@GetMapping
+	@RequiresPermission("audit:read")
 	@Operation(summary = "List the staff audit trail", description = "Paginated, newest first by default. One entry per audited action, "
 			+ "written in the same transaction as its effect and never changed or removed (append-only): `action` "
 			+ "(OUTBOX_RETRY, OUTBOX_CANCEL, WEBHOOK_REDELIVER), the target (`targetType` and `targetPublicId`), `resultCode` (OK when "
@@ -39,7 +41,7 @@ public class AdminAuditController {
 	@ApiResponse(responseCode = "200", description = "A page of audit entries.")
 	@ApiResponse(responseCode = "404", description = "The `platformUserPublicId` filter names a platform user that does not exist.")
 	public PageResponse<AuditEntryResponse> list(
-			@Parameter(description = "Only this action: OUTBOX_RETRY, OUTBOX_CANCEL or WEBHOOK_REDELIVER.")
+			@Parameter(description = "Only this action: OUTBOX_RETRY, OUTBOX_CANCEL, WEBHOOK_REDELIVER, ROLE_CREATE, ROLE_UPDATE, ROLE_DELETE, ROLE_ASSIGN or ROLE_UNASSIGN.")
 			@RequestParam(required = false) AdminAction action,
 			@Parameter(description = "Only the actions of this platform user (public id). Unknown user: 404.")
 			@RequestParam(required = false) UUID platformUserPublicId,

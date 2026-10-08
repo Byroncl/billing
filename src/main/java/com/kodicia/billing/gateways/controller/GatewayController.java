@@ -1,5 +1,6 @@
 package com.kodicia.billing.gateways.controller;
 
+import com.kodicia.billing.roles.RequiresPermission;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
@@ -52,6 +53,7 @@ public class GatewayController {
 	}
 
 	@PostMapping
+	@RequiresPermission("gateways:write")
 	@Operation(summary = "Create a gateway", description = "Creates a catalog gateway. Its `capabilities` (what the adapter can do) "
 			+ "are READ-ONLY: the adapter in code is the source of truth and they are mirrored at startup, so a body that carries "
 			+ "`capabilities` or `capabilitiesSyncedAt` is answered with 400. Creating the row never creates an adapter.")
@@ -63,12 +65,14 @@ public class GatewayController {
 	}
 
 	@GetMapping("/{publicId}")
+	@RequiresPermission("gateways:read")
 	@Operation(summary = "Get a gateway")
 	public GatewayResponse get(@PathVariable UUID publicId) {
 		return GatewayResponse.from(getGateway.execute(publicId));
 	}
 
 	@GetMapping
+	@RequiresPermission("gateways:read")
 	@Operation(summary = "List gateways")
 	public PageResponse<GatewayResponse> list(@RequestParam(required = false) Boolean active,
 			@RequestParam(required = false) String code, @RequestParam(required = false) String name,
@@ -81,6 +85,7 @@ public class GatewayController {
 	}
 
 	@PatchMapping("/{publicId}")
+	@RequiresPermission("gateways:write")
 	@Operation(summary = "Update a gateway", description = "Updates `name` and/or `description`. `capabilities` and "
 			+ "`capabilitiesSyncedAt` are read-only (declared by the adapter in code): a body that carries either is answered with 400.")
 	public GatewayResponse update(@PathVariable UUID publicId, @Valid @RequestBody UpdateGatewayRequest request) {
@@ -89,12 +94,14 @@ public class GatewayController {
 	}
 
 	@PostMapping("/{publicId}/activate")
+	@RequiresPermission("gateways:write")
 	@Operation(summary = "Activate a gateway")
 	public GatewayResponse activate(@PathVariable UUID publicId) {
 		return GatewayResponse.from(activateGateway.execute(publicId));
 	}
 
 	@PostMapping("/{publicId}/deactivate")
+	@RequiresPermission("gateways:write")
 	@Operation(summary = "Deactivate a gateway")
 	public GatewayResponse deactivate(@PathVariable UUID publicId) {
 		return GatewayResponse.from(deactivateGateway.execute(publicId));

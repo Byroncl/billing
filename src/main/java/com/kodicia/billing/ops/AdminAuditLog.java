@@ -41,6 +41,10 @@ public class AdminAuditLog {
 	@Column(name = "target_public_id", nullable = false, updatable = false)
 	private UUID targetPublicId;
 
+	/** The second object of the action (the role of an assignment); null for every action that has only one. */
+	@Column(name = "related_public_id", updatable = false)
+	private UUID relatedPublicId;
+
 	@Enumerated(EnumType.STRING)
 	@Column(name = "result_code", nullable = false, updatable = false, length = 30)
 	private AuditResult result;
@@ -53,11 +57,18 @@ public class AdminAuditLog {
 
 	public static AdminAuditLog create(Long platformUserId, AdminAction action, AuditTargetType targetType,
 			UUID targetPublicId, AuditResult result, Instant occurredAt) {
+		return create(platformUserId, action, targetType, targetPublicId, null, result, occurredAt);
+	}
+
+	/** An entry that names a second object ({@code relatedPublicId}, for example the role of an assignment). */
+	public static AdminAuditLog create(Long platformUserId, AdminAction action, AuditTargetType targetType,
+			UUID targetPublicId, UUID relatedPublicId, AuditResult result, Instant occurredAt) {
 		AdminAuditLog entry = new AdminAuditLog();
 		entry.platformUserId = platformUserId;
 		entry.action = action;
 		entry.targetType = targetType;
 		entry.targetPublicId = targetPublicId;
+		entry.relatedPublicId = relatedPublicId;
 		entry.result = result;
 		entry.occurredAt = occurredAt;
 		return entry;
@@ -81,6 +92,10 @@ public class AdminAuditLog {
 
 	public UUID getTargetPublicId() {
 		return targetPublicId;
+	}
+
+	public UUID getRelatedPublicId() {
+		return relatedPublicId;
 	}
 
 	public AuditResult getResult() {

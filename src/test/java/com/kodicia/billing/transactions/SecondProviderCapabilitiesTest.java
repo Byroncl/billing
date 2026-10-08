@@ -59,11 +59,13 @@ public class SecondProviderCapabilitiesTest extends TransactionsTestSupport {
 	AccessTokenService accessTokens;
 	@Autowired
 	PasswordEncoder encoder;
+	@Autowired
+	com.kodicia.billing.roles.service.RoleAssignmentService roleAssignments;
 
 	private final ObjectMapper json = new ObjectMapper();
 
 	private String bearer() {
-		return new AdminTokens(platformUsers, accessTokens, encoder).bearer();
+		return new AdminTokens(platformUsers, accessTokens, encoder, roleAssignments).bearer();
 	}
 
 	private Gateway catalog(String code) {
