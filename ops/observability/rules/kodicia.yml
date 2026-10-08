@@ -1,0 +1,150 @@
+# Alert rules for Kodicia billing (T39b). Validate with:
+#   docker run --rm --network none --entrypoint promtool -v "$PWD/ops/observability/rules:/r:ro" prom/prometheus:v3.5.0 check rules /r/kodicia.yml
+# Metric names are the ones really present in the scrape of app:8081/actuator/prometheus (see "Metrics" in odd/HANDOFF.md).
+# Every alert carries a severity label and summary/description/runbook annotations; the runbook is a short first-response
+# note kept next to the rule. DB readiness is NOT exposed as a metric (the readiness probe is only an HTTP endpoint), so it
+# is derived from the Hikari pool series (see KodiciaReadinessDegraded).
+groups:
+  - name: kodicia-availability
+    rules:
+      # Runbook: the scrape of app:8081 fails. Check `docker compose ps`, `docker compose logs app --tail 100`, the
+      # container health, then the database container. Nothing is processing payments while this fires.
+      - alert: KodiciaAppDown
+        expr: up{job="kodicia-billing"} == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "Kodicia billing is not answering the metrics scrape"
+          description: "Target {{ $labels.instance }} has been down for 1 minute."
+          runbook: "docker compose ps; docker compose logs app --tail 100; check the db container and the management port."
+
+      # Runbook: the readiness probe includes the database. Without a dedicated metric it is derived: the Hikari pool
+      # has no connection at all (database unreachable) or callers are timing out waiting for one. Check the database
+      # container, credentials, disk space; the app recovers by itself once the database is back.
+      - alert: KodiciaReadinessDegraded
+        expr: |
+          (sum by (pool) (hikaricp_connections{job="kodicia-billing"}) == 0)
+          or
+          (sum by (pool) (increase(hikaricp_connections_timeout_total{job="kodicia-billing"}[2m])) > 0)
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "Database connections unavailable (readiness probably DOWN)"
+          description: "Hikari pool {{ $labels.pool }} has no connections or connection acquisition is timing out (derived from pool metrics, not from the readiness endpoint)."
+          runbook: "docker compose logs db --tail 100; docker compose exec db pg_isready; then curl the readiness probe from inside the app container."
+
+  - name: kodicia-outbox
+    rules:
+      # Runbook: a webhook (or other outbox job) used up all attempts. Find it with the admin API or the outbox table
+      # (status = 'DEAD'), read last_error, fix the receiver, then requeue it.
+      - alert: KodiciaOutboxDeadJobs
+        expr: sum by (type) (kodicia_outbox_dead_jobs) > 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Outbox jobs of type {{ $labels.type }} are dead"
+          description: "{{ $value }} dead job(s) of type {{ $labels.type }} for more than 5 minutes."
+          runbook: "SELECT type, last_error FROM outbox WHERE status='DEAD'; fix the receiver, requeue the job."
+
+      # Runbook: the oldest PENDING job whose time has already come is waiting too long: the worker is stuck, slow or the
+      # database is saturated. Check scheduler logs and kodicia_outbox_jobs{status="PROCESSING"}.
+      - alert: KodiciaOutboxBacklogOld
+        expr: max by (type) (kodicia_outbox_oldest_due_seconds) > 300
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "Outbox jobs of type {{ $labels.type }} are overdue"
+          description: "The oldest due job of type {{ $labels.type }} is {{ $value | humanizeDuration }} old."
+          runbook: "docker compose logs app | rg -i outbox; check provider/receiver availability and the Hikari pool."
+
+  - name: kodicia-payments
+    rules:
+      # Runbook: a payment is stuck in PENDING/QUEUED/AWAITING_PAYMENT. Check the gateway (Payphone) status and the
+      # payment queue depth; the expiry job should settle it eventually.
+      - alert: KodiciaOldestInFlightTransaction
+        expr: max(kodicia_oldest_in_flight_seconds) > 1800
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "A transaction has been in flight for more than 30 minutes"
+          description: "The oldest unsettled transaction is {{ $value | humanizeDuration }} old."
+          runbook: "Inspect transactions in PENDING/QUEUED/AWAITING_PAYMENT; check Payphone status and the expiry job logs."
+
+      # Runbook: many payments are waiting for a payment-link slot. The Payphone rate limit is the usual cause; check
+      # kodicia_provider_calls_seconds_count{outcome="rate_limited"} and whether traffic is a legitimate burst.
+      - alert: KodiciaPaymentQueueDeep
+        expr: max by (gateway) (kodicia_payment_queue_depth) > 50
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Payment queue for gateway {{ $labels.gateway }} is deep"
+          description: "{{ $value }} transactions are QUEUED for gateway {{ $labels.gateway }} (threshold 50, 5 minutes)."
+          runbook: "Check the gateway link rate limit and the provider outcomes panel; expect it to drain at the configured links per minute."
+
+      # Runbook: more than 10% of Payphone calls end in 5xx or rate limiting. Check Payphone status, credentials and
+      # the provider panel; calls are retried by the outbox/queue so customers may only see delay.
+      - alert: KodiciaProviderErrorRatioHigh
+        expr: |
+          sum(rate(kodicia_provider_calls_seconds_count{outcome=~"http_5xx|rate_limited"}[5m]))
+            / sum(rate(kodicia_provider_calls_seconds_count[5m])) > 0.10
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "More than 10% of provider calls fail with 5xx or rate limiting"
+          description: "Provider error/rate-limited ratio is {{ $value | humanizePercentage }} over 5 minutes."
+          runbook: "Check the provider status page, API credentials and the rate-limited share; reduce the link rate if needed."
+
+      # Runbook: FAILED / (APPROVED + DECLINED + CANCELED + EXPIRED + FAILED) above 20% with at least 10 final
+      # transactions. The gauge covers the last 24 hours (a rolling window), so this reacts to the day's mix, not to a
+      # 15-minute rate. Look at the failure reasons in the transaction history before changing anything.
+      - alert: KodiciaPaymentFailureRatioHigh
+        expr: |
+          (
+            sum(kodicia_transactions{status="FAILED"})
+              / sum(kodicia_transactions{status=~"APPROVED|DECLINED|CANCELED|EXPIRED|FAILED"}) > 0.20
+          )
+          and
+          (sum(kodicia_transactions{status=~"APPROVED|DECLINED|CANCELED|EXPIRED|FAILED"}) >= 10)
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "More than 20% of finished payments are FAILED"
+          description: "FAILED share of settled transactions (24 h window) is {{ $value | humanizePercentage }} (minimum volume 10)."
+          runbook: "Inspect recent FAILED transactions and provider errors; check the gateway credentials and status."
+
+  - name: kodicia-http-and-resources
+    rules:
+      # Runbook: server errors above 2% of requests. Find the failing routes in the HTTP panel (URI templates only), then
+      # read the JSON logs filtered by the requestId returned in the X-Request-Id header.
+      - alert: KodiciaHttp5xxRatioHigh
+        expr: |
+          sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
+            / sum(rate(http_server_requests_seconds_count[5m])) > 0.02
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "More than 2% of HTTP requests end in 5xx"
+          description: "5xx ratio is {{ $value | humanizePercentage }} over 5 minutes."
+          runbook: "docker compose logs app --tail 200 | rg '\"level\":\"ERROR\"'; correlate with requestId."
+
+      # Runbook: threads are waiting for a database connection. Look for slow queries, a connection leak, or a pool that
+      # is too small for the load (spring.datasource.hikari.maximum-pool-size).
+      - alert: KodiciaHikariPendingConnections
+        expr: max by (pool) (hikaricp_connections_pending) > 0
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "Threads are waiting for database connections"
+          description: "Hikari pool {{ $labels.pool }} has pending connection requests for 2 minutes."
+          runbook: "Check pg_stat_activity for long queries, and the Hikari panel for pool saturation."
+
+      # Runbook: many failed logins in a short time (credential stuffing or a misconfigured client). The counter has one
+      # series per bounded kind; check which one grows and the request logs of /auth/login (no e-mails are logged).
+      - alert: KodiciaLoginFailureSpike
+        expr: sum(increase(kodicia_login_failures_total[5m])) > 20
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "Spike of failed logins"
+          description: "{{ $value }} failed logins in the last 5 minutes."
+          runbook: "Check which kind grows (dashboard), review the access logs by requestId, consider blocking at the proxy."

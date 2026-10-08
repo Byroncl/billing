@@ -1,0 +1,98 @@
+# Observability overlay (T39b): Prometheus + Alertmanager + Grafana. It is an OVERLAY: combine it with the base stack.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.observability.yml --profile observability up -d
+#
+# Required: GRAFANA_ADMIN_PASSWORD (no default; compose refuses to start without it). Optional: PROMETHEUS_PORT (9095),
+# ALERTMANAGER_PORT (9096), GRAFANA_PORT (3005), KODICIA_APP_NETWORK.
+#
+# Network: the services join the network the `app` service lives on. The base compose files name theirs explicitly
+# (kodicia-billing-net, or kodicia-e2e-net for docker-compose.e2e.yml), so this overlay attaches to it as an EXTERNAL
+# network: the base stack must already be running (start it first; one combined `up` cannot create and then join it).
+# Use KODICIA_APP_NETWORK to point at another network name. `down -v` never deletes an external network.
+# Everything is published on 127.0.0.1 only. No container_name is fixed, so the project name (-p) isolates it.
+# The app's management port (8081) is reached as app:8081 inside the network and is never published.
+
+services:
+  prometheus:
+    # Pinned: v3.5.0 is the Prometheus 3.5 LTS line.
+    image: prom/prometheus:v3.5.0
+    profiles: ["observability"]
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+    volumes:
+      - ./ops/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./ops/observability/rules:/etc/prometheus/rules:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9095}:9090"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    networks:
+      - appnet
+
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    profiles: ["observability"]
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    volumes:
+      - ./ops/observability/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/alertmanager
+    ports:
+      - "127.0.0.1:${ALERTMANAGER_PORT:-9096}:9093"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9093/-/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    networks:
+      - appnet
+
+  grafana:
+    image: grafana/grafana:11.6.0
+    profiles: ["observability"]
+    restart: unless-stopped
+    depends_on:
+      - prometheus
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD is required (no default)}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./ops/observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./ops/observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3005}:3000"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+    networks:
+      - appnet
+
+volumes:
+  # Compose prefixes these with the project name (for example kodicia-obs_prometheus-data).
+  prometheus-data:
+  alertmanager-data:
+  grafana-data:
+
+networks:
+  appnet:
+    external: true
+    name: ${KODICIA_APP_NETWORK:-kodicia-billing-net}
