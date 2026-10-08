@@ -15,10 +15,28 @@ APP_HEALTH=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status
 HTTP_CODE=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 "$FAKE_BASE/fake/links" || echo 000)
 [[ $HTTP_CODE == 200 ]] || die "the fake Payphone is not answering (HTTP $HTTP_CODE at $FAKE_BASE)"
 
-# Scenarios 1 to 8 (node driver), then scenario 9 (bash and curl, T38b: support tools). Scenario 9 runs last because it needs
-# the platform login, which scenario 8 may have emptied (it waits for the limiter and retries once). Both always run; the exit
-# code is non-zero when either fails.
-status=0
-node "$E2E_DIR/driver.mjs" || status=1
-bash "$E2E_DIR/scenario9-support-tools.sh" || status=1
-exit $status
+# Phase 1: scenarios 1 to 8 and the "before the key switch" baseline of scenario 9 (only k0 exists).
+rc1=0
+node "$E2E_DIR/driver.mjs" --phase 1 || rc1=$?
+
+# Between the phases (scenario 9): a second key is generated into .env.e2e (never printed), made the active one, and ONLY the
+# application container is recreated. Done even when phase 1 had failures, so the result of scenario 9 is always reported.
+echo "--- scenario 9 setup: second encryption key, application container recreated ---"
+switch_to_second_key
+
+# Phase 2: scenario 9 (key rotation) against the recreated application.
+rc2=0
+node "$E2E_DIR/driver.mjs" --phase 2 || rc2=$?
+
+# Scenario 10 (bash and curl, T38b: support tools) runs last: it needs the platform login, which scenario 8 may have emptied
+# (it waits for the limiter and retries once), and it works the same with one or two encryption keys. It always runs; the exit
+# code is non-zero when any part fails.
+rc3=0
+bash "$E2E_DIR/scenario10-support-tools.sh" || rc3=$?
+
+if [[ $rc1 == 0 && $rc2 == 0 && $rc3 == 0 ]]; then
+  echo "E2E: all 10 scenarios passed"
+  exit 0
+fi
+echo "E2E: FAILED (phase 1 exit code $rc1, phase 2 exit code $rc2, scenario 10 exit code $rc3)"
+exit 1

@@ -1,0 +1,62 @@
+# Feature: roles-permissions
+
+Locator: `odd/tasks/roles-permissions.md` · Engram topic: `odd/roles-permissions/tasks`
+
+## Objective
+Requested by the user (item 7): a roles and permissions module, with roles-permissions join tables, usable BOTH for Kodicia staff (platform) and for tenants' users, without sharing the users tables. Today every active platform user has full admin access (any admin can block the last admin), and tenant users' tokens are issued but nothing consumes them.
+
+## Design decision (taken, with the reasoning, because the user asked for a recommendation)
+ONE `permissions` catalog with a `scope` column (`PLATFORM` or `TENANT`), rather than an "is administrative" boolean or two parallel permission tables: a column with values can grow (a third audience) and a boolean cannot; one table keeps the codes, descriptions and the join logic in one place. `roles` also carry a `scope`. The database enforces that a role only holds permissions of ITS scope (composite foreign keys). Users stay in their own tables (`platform_users`, `users`), each with its own role-assignment table. API key scopes (`ApiKeyScope`: `transactions:create`, ...) are a DIFFERENT concept (what a machine credential may call on the merchant API) and are not touched.
+
+## Constraints
+- Same conventions. JDK via `export JAVA_HOME=$(echo ~/.local/jdk/jdk-21*)`; `./mvnw -B test` and the postgres group run separately and green. Real RED first (typed tests written and RUN red). Artifacts in English. Do not stage or commit.
+- Runs in the MAIN working tree by dev-k AFTER T37 is committed and the observability/support branch (T39/T38) has been merged into main, so the audit table `admin_audit_log` (T38) exists: role and permission changes by staff are written to it (new actions `ROLE_CREATE`, `ROLE_UPDATE`, `ROLE_DELETE`, `ROLE_ASSIGN`, `ROLE_UNASSIGN`) in the same DB transaction.
+- Strict tool allowlist, verbatim at the top of every writer brief (no downloads, no node/grep/wait loops; the e2e scripts only under the shared-harness rule). Never open the user's real `.env`. Next free migrations (after V25).
+- The Spring test context budget note (HANDOFF) applies: reuse existing base classes, add as few distinct contexts as possible.
+
+## Data model (migrations)
+- `permissions`: `id`, `code` (`resource:action`, lower-case, `[a-z-]+:[a-z-]+`), `scope`, `description` (fixed English text from code), `active` (false when the code no longer declares it), timestamps; UNIQUE (`code`, `scope`) and UNIQUE (`id`, `scope`) (target of the composite FK).
+- `roles`: `id`, `public_id`, `scope`, `tenant_id` (NULL for global roles; NOT NULL for a tenant's custom roles, only with scope TENANT; CHECK ties it), `name` (1..64), `description` (<=255), `system` boolean (code-defined, never editable or deletable), timestamps, `version`; uniqueness per (`scope`, `tenant_id`, lower(`name`)) implemented portably for NULL tenant (a generated `unique_key` column or two partial-like constraints that work on H2 and PostgreSQL; say which); UNIQUE (`id`, `scope`).
+- `role_permissions`: (`role_id`, `role_scope`, `permission_id`, `permission_scope`), PK (`role_id`, `permission_id`), CHECK `role_scope = permission_scope`, FK (`role_id`, `role_scope`) -> roles (`id`, `scope`), FK (`permission_id`, `permission_scope`) -> permissions (`id`, `scope`). ON DELETE CASCADE from roles.
+- `platform_user_roles` (`platform_user_id`, `role_id`, `scope` fixed to PLATFORM with CHECK and composite FK) and `user_roles` (`user_id`, `role_id`, `scope` fixed to TENANT): PK (user, role). A tenant user may hold only global TENANT roles or custom roles of its OWN tenant (enforce in the service and test it; also add a DB-level guard if portable).
+- Catalog and system roles are synchronized FROM CODE at startup by a `PermissionCatalogSync` (same philosophy as the capabilities sync: idempotent, safe twice, tolerant of a database outage, never deletes, marks removed codes inactive, logs one INFO line per change without secrets). Defaults in code:
+  - PLATFORM permissions (initial catalog, one per area, writer completes it by mapping EVERY admin endpoint): `tenants:read|write`, `users:read|write` (tenant users managed by staff), `apikeys:read|write`, `gateways:read|write`, `settings:read|write`, `limits:read|write`, `transactions:read`, `reports:read`, `platform-users:read|write`, `roles:read|write`, `crypto:read|rotate`, `ops:read|write`, `audit:read`; refunds will add `refunds:read|write`.
+  - TENANT permissions (for the tenant portal): `transactions:read`, `reports:read`, `apikeys:read|write`, `webhooks:read|write`, `settings:read|write`, `users:read|write`, `roles:read|write`, `refunds:read|write`.
+  - System roles: PLATFORM `SUPER_ADMIN` (ALL platform permissions, including any added later automatically), `SUPPORT` (read permissions plus `ops:*`), `FINANCE` (`transactions:read`, `reports:read`, later refunds), `READ_ONLY` (all `:read`). TENANT `OWNER` (all tenant permissions), `ADMIN` (everything except `roles:write`), `FINANCE` (`transactions:read`, `reports:read`, refunds), `VIEWER` (all `:read`). The permission sets of system roles come from code and are re-synchronized at startup; custom roles are editable.
+- Backfill migration: every existing platform user gets `SUPER_ADMIN`; every existing tenant user gets `VIEWER` (least privilege; nothing enforces tenant permissions until the portal endpoints below). The bootstrap admin (`PlatformAdminBootstrap`) gets `SUPER_ADMIN`.
+
+## Enforcement
+- PLATFORM: a declarative `@RequiresPermission("tenants:write")` (scope inferred from the surface) on EVERY handler under the admin prefixes (`/api/v1/tenants`, `/api/v1/gateways`, `/api/v1/platform-users`, `/api/v1/admin`), evaluated by an interceptor/filter after the existing `PlatformAuthenticationFilter`. DENY BY DEFAULT: a handler under an admin prefix without the annotation answers 403 and a plain-JUnit ARCHITECTURE GUARD (like the T31/T30 guards) fails the build if any handler under those prefixes lacks it. The effective permission set is read per request with ONE indexed grouped query (user -> roles -> permissions, active only; assert the statement count) so a role change or removal takes effect immediately, exactly like the per-request liveness check; no cache. Missing permission: 403 ProblemDetail with fixed detail "The required permission is missing." and the extension `requiredPermission` (staff are authenticated; it helps support). Authentication failures keep their 401s. Database outage fails closed with the standard 503.
+- TENANT PORTAL v0 (so tenant permissions have a real consumer and a test): new prefix `/api/v1/tenant/**`, protected by a `TenantAuthenticationFilter` (JWT `kind=tenant`, user and tenant must still exist, be active and not blocked, re-checked per request; a platform token gets 403), tenant permissions enforced by the same annotation mechanism with scope TENANT. Endpoints: `GET /api/v1/tenant/me` (own profile without hash, tenant public id and name, roles, effective permissions; no permission needed beyond being authenticated), `GET /api/v1/tenant/transactions` and `GET /api/v1/tenant/transactions/{publicId}` (+ events timeline) requiring TENANT `transactions:read`, always scoped to the token's tenant (reuse the existing merchant view services; tenant isolation tested both ways), `GET /api/v1/tenant/reports/summary` requiring `reports:read`. Add `/api/v1/tenant/**` as a rate-limited surface (per tenant user 600/min, coarse per IP) and extend the prefix-consistency tests of the limiter and the auth filters. Document in a new Scalar group `tenant`.
+- Safety rules: the LAST active holder of `SUPER_ADMIN` cannot lose it, be deactivated or be blocked (409, fixed text) — this closes the known "any admin can lock out the last admin" gap and replaces the self-lockout rule; `SUPER_ADMIN`, system roles and permissions cannot be edited or deleted through the API; a custom role with assignments cannot be deleted (409); an assignment with a role of the wrong scope or another tenant's custom role is refused (422); unknown role/permission ids give 404.
+
+## API
+- Platform (permissions `roles:read|write`, `platform-users:write`): `GET /api/v1/admin/permissions?scope=`, `GET /api/v1/admin/roles?scope=&tenantPublicId=` (system and custom roles with their permission codes), `POST /api/v1/admin/roles` (custom role: scope PLATFORM, or scope TENANT with an optional `tenantPublicId` for a tenant-owned role), `PATCH /api/v1/admin/roles/{publicId}` (name, description, permissions set replacement), `DELETE`-free design: use `POST /api/v1/admin/roles/{publicId}/retire`? NO: deletion is allowed only for unassigned custom roles through `DELETE /api/v1/admin/roles/{publicId}` returning 204 (the one DELETE in the API; document it as the single exception to "no deletion").
+- Assignments: `GET|PUT /api/v1/platform-users/{publicId}/roles` (PUT replaces the set; `platform-users:write`), `GET|PUT /api/v1/tenants/{tenantPublicId}/users/{userPublicId}/roles` (`users:write`). The user creation endpoints accept an optional `roleIds`/`roles` list (default: `READ_ONLY` for platform users, `VIEWER` for tenant users); responses of the user resources include their role names.
+- The merchant API is unchanged (API key scopes). Existing admin endpoints keep their paths and behavior for a `SUPER_ADMIN` token (all existing tests keep passing with the seeded admin holding `SUPER_ADMIN`).
+- Docs: every admin operation shows its required permission (a custom `x-required-permission` extension or a sentence in the description, generated from the annotation, never hand-maintained), 403 documented, new groups/paths documented; docs tests assert every admin operation lists a permission.
+
+## Tasks
+- [ ] T40a Model, migrations, catalog/role sync from code, backfill, composite-FK invariant, repositories and services (Java + tests, H2 and PostgreSQL)
+- [ ] T40b Platform enforcement: annotation, interceptor, deny-by-default guard, mapping of every admin handler, role/permission/assignment APIs, last-super-admin rule, audit rows, docs
+- [ ] T40c Tenant portal v0 and tenant enforcement, `/api/v1/tenant/**` filter and endpoints, limiter surface, docs, e2e scenarios
+(route: delegated writer session dev-k, three sequential writers; trigger: 2+ non-trivial files)
+
+## Acceptance
+- Default suite and postgres group green in the REAL tree (separately); the e2e harness passes with new scenarios: a `SUPPORT` platform user gets 200 on `ops:read` endpoints and 403 with `requiredPermission` on `tenants:write`; changing the role takes effect on the NEXT request with the same token; the last `SUPER_ADMIN` cannot be demoted, deactivated or blocked; a tenant user with `VIEWER` reads its own transactions through `/api/v1/tenant/**` and cannot see another tenant's data; a platform token on the tenant prefix is 403 and vice versa.
+- Tests prove: DB invariants (a role cannot hold a permission of another scope; wrong-scope assignment impossible even with raw SQL), catalog sync idempotent and twice-safe, system roles resynchronized, backfill, uniqueness with NULL tenant on H2 and PostgreSQL; every admin handler has a permission (architecture guard fails on a deliberately unannotated fixture); statement counts of the permission lookup constant; deny by default; 401/403/503 behavior; no internal ids in any response; audit rows for every role/assignment change and none on rollback; rate-limit surface and prefix-consistency tests updated; concurrency: two simultaneous demotions of the last two super admins cannot leave zero (real threads, PostgreSQL).
+- No secrets, no personal values in logs/tables beyond the existing user fields; secret scan clean; Docker before/after identical.
+
+## Allowed edit surfaces
+- src/main/java/com/kodicia/billing/** (new `roles` package; `platform`, `users` assignment hooks; `auth`; `login` for the tenant filter; `ratelimit` surface list; `docs`; `reports`/`transactions` only to expose existing view services to the tenant prefix; `shared/GlobalExceptionHandler`)
+- src/main/resources/application.properties, src/test/resources/application.properties
+- the next free migrations under src/main/resources/db/migration/
+- src/test/java/com/kodicia/billing/**
+- dev-tools/e2e/** and docker-compose.e2e.yml (scenarios only)
+- odd/HANDOFF.md, odd/tasks/roles-permissions.md
+
+## Progress / evidence
+(pending)
+
+## Next step
+T35 refunds (adds `refunds:*` permissions), then the front.

@@ -61,7 +61,7 @@ Route: one writer (dev-k2), trigger: 2+ non-trivial files. No migration. Real RE
 - Redelivery (C): `ops/WebhookRedeliveryService`, `OutboxJob.resetForRedelivery`, header `Kodicia-Redelivery` in `WebhookJobHandler` through `WebhookDeliveryLog.hasPreviousAttempt`. Limit 5 per 24 h counted from times kept in the job payload (the log cannot tell a retry from a redelivery, the audit never sees merchants; see HANDOFF), answered 409.
 - Views and actions (D): `MerchantWebhookController`, `AdminWebhookController`, scope `webhooks:write` in `ApiKeyScope`, docs tweak in `ProblemResponsesCustomizer`.
 - Hooks (F): counter `kodicia_webhook_redeliveries_total`; no new alert (`KodiciaOutboxDeadJobs` already covers dead WEBHOOK jobs).
-- E2E (G): `dev-tools/e2e/scenario9-support-tools.sh` (bash and curl), wired in `run-e2e.sh`; `lib.sh` honors `E2E_*` overrides.
+- E2E (G): `dev-tools/e2e/scenario10-support-tools.sh` (bash and curl), wired in `run-e2e.sh`; `lib.sh` honors `E2E_*` overrides.
 - Playbook (H): HANDOFF "Support tools (T38b) and support playbook".
 - Existing tests edited: `WebhookJobHandlerTest` (exact header set of a first delivery), `WebhooksApiDocsTest` (the redelivery paths legitimately contain `/webhooks/redeliver`), `MetricsFlowsTest` (new test and one more series in the scrape assertion).
 

@@ -35,6 +35,8 @@ public class IdempotencyKeyApiTest extends TransactionsTestSupport {
 
 	@Autowired
 	IdempotencyKeyCleanup cleanup;
+	@Autowired
+	jakarta.persistence.EntityManager entityManager;
 
 	private Merchant creator() {
 		return merchant(ApiKeyScope.TRANSACTIONS_CREATE, ApiKeyScope.TRANSACTIONS_READ);
@@ -287,6 +289,21 @@ public class IdempotencyKeyApiTest extends TransactionsTestSupport {
 		assertThat(cipher.decrypt((String) row.get("token_encrypted"))).isEqualTo(token);
 		assertThat((String) row.get("request_hash")).matches("[0-9a-f]{64}").doesNotContain(token);
 		assertThat(row.get("idem_key")).isEqualTo("key-7");
+	}
+
+	@Test
+	void replayingARecordWhoseTokenIsUnderAnUnknownKeyIdAnswersAFixed503NeverA500(CapturedOutput output) throws Exception {
+		Merchant m = creator();
+		create(m, "key-unknown", body(m.code(), "10")).andExpect(status().isCreated());
+		jdbc.update("update idempotency_keys set token_encrypted = ? where idem_key = 'key-unknown'",
+				com.kodicia.billing.crypto.LegacyCiphertexts.underUnknownKey("chk_SENTINELUNKNOWNTOKEN"));
+		entityManager.clear();
+
+		String response = create(m, "key-unknown", body(m.code(), "10")).andExpect(status().isServiceUnavailable())
+				.andReturn().getResponse().getContentAsString();
+
+		assertThat(response).contains("temporarily unavailable").doesNotContain("SENTINELUNKNOWN").doesNotContain("k7");
+		assertThat(output.getAll()).doesNotContain("SENTINELUNKNOWNTOKEN");
 	}
 
 	@Test

@@ -625,6 +625,23 @@ class WebhookJobHandlerTest extends TransactionsTestSupport {
 	}
 
 	@Test
+	void aSecretEncryptedWithAnUnknownKeyIdRetriesAsSecretUnavailableAndSendsNothing() {
+		Merchant m = merchantWithAdapter();
+		com.kodicia.billing.configurations.domain.TenantSettings s = com.kodicia.billing.configurations.domain.TenantSettings
+				.create(m.tenant().getId());
+		s.replace(URL, null);
+		s.rotateWebhookSecret(com.kodicia.billing.crypto.LegacyCiphertexts.underUnknownKey("whsec_SENTINELUNKNOWN"));
+		settingsRepository.saveAndFlush(s);
+		Transaction t = finalTransaction(m, TransactionStatus.APPROVED);
+
+		JobOutcome outcome = handler.handle(job(t));
+
+		assertThat(outcome.kind()).isEqualTo(JobOutcome.Kind.RETRY);
+		assertThat(outcome.reason()).isEqualTo("SECRET_UNAVAILABLE");
+		assertThat(sender.requests).isEmpty();
+	}
+
+	@Test
 	void reasonsNeverContainTheUrlTheSecretOrTheResponse() {
 		Merchant m = configured(URL, SECRET);
 		Transaction t = finalTransaction(m, TransactionStatus.APPROVED);

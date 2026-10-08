@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Scenario 9 (T38b) EXTRA: the support tools against the REAL application. Pure bash + curl (no node, no jq): JSON is read with
+# Scenario 10 (T38b) EXTRA: the support tools against the REAL application. Pure bash + curl (no node, no jq): JSON is read with
 # bash regular expressions, which is enough for the flat answers of these endpoints. Prints PASS/FAIL like driver.mjs, never a
 # token, key, secret or URL, and exits non-zero on the first failure.
 #
@@ -19,7 +19,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 HTTP_CODE=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 "$FAKE_BASE/fake/links" || echo 000)
 [[ $HTTP_CODE == 200 ]] || die "the fake Payphone is not answering (HTTP $HTTP_CODE at $FAKE_BASE)"
 
-NAME="9 EXTRA support tools: webhook delivery log, views, redelivery, limit and audit trail"
+NAME="10 EXTRA support tools: webhook delivery log, views, redelivery, limit and audit trail"
 STARTED=$SECONDS
 FROM=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 

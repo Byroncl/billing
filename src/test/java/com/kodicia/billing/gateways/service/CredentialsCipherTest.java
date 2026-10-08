@@ -24,7 +24,9 @@ class CredentialsCipherTest {
 		String encrypted = cipher.encrypt(PLAIN);
 
 		assertThat(encrypted).doesNotContain("SUPERSECRET").doesNotContain("sk_live");
-		byte[] raw = Base64.getDecoder().decode(encrypted);
+		// Key rotation (T37a) changed the format of NEW writes: they carry the "<keyId>." prefix ("k0." by default).
+		assertThat(encrypted).startsWith("k0.");
+		byte[] raw = Base64.getDecoder().decode(encrypted.substring("k0.".length()));
 		assertThat(raw).hasSize(12 + PLAIN.getBytes(StandardCharsets.UTF_8).length + 16);
 	}
 
@@ -35,9 +37,9 @@ class CredentialsCipherTest {
 
 	@Test
 	void tamperedCiphertextIsRejectedWithoutLeakingContent() {
-		byte[] raw = Base64.getDecoder().decode(cipher.encrypt(PLAIN));
+		byte[] raw = Base64.getDecoder().decode(cipher.encrypt(PLAIN).substring("k0.".length()));
 		raw[raw.length - 1] ^= 0x01;
-		String tampered = Base64.getEncoder().encodeToString(raw);
+		String tampered = "k0." + Base64.getEncoder().encodeToString(raw);
 
 		assertThatThrownBy(() -> cipher.decrypt(tampered)).isInstanceOf(IllegalStateException.class)
 				.hasMessageNotContaining("SUPERSECRET");

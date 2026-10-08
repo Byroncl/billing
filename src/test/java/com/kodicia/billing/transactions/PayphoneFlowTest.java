@@ -399,6 +399,35 @@ public class PayphoneFlowTest extends PayphoneTestSupport {
 		assertThat(jobStatus("VERIFY", t.getId())).isEqualTo("PENDING");
 	}
 
+	@Test
+	void storedCredentialsUnderAnUnknownKeyIdRetryTheVerifyJobWithoutCallingPayphone() throws Exception {
+		Merchant m = payphoneMerchant();
+		Transaction t = paid(m);
+		jdbc.update("update tenant_gateways set credentials_encrypted = ? where id = ?",
+				com.kodicia.billing.crypto.LegacyCiphertexts.underUnknownKey("{\"token\":\"" + TOKEN + "\",\"storeId\":\"" + STORE + "\"}"), m.tenantGateway().getId());
+		runVerify(t);
+		assertThat(PAYPHONE.saleRequests()).isEmpty();
+		assertThat(statusOf(t)).isEqualTo("AWAITING_PAYMENT");
+		assertThat(jobStatus("VERIFY", t.getId())).isEqualTo("PENDING");
+	}
+
+	@Test
+	void creatingTheLinkWithCredentialsUnderAnUnknownKeyIdIsALinkFailureNotA500() throws Exception {
+		Merchant m = payphoneMerchant();
+		jdbc.update("update tenant_gateways set credentials_encrypted = ? where id = ?",
+				com.kodicia.billing.crypto.LegacyCiphertexts.underUnknownKey("{\"token\":\"" + TOKEN + "\",\"storeId\":\"" + STORE + "\"}"), m.tenantGateway().getId());
+		entityManager.clear();
+		Seeded s = seedOpenSession(m, "10.05");
+
+		var response = pay(s.token()).andExpect(status().isBadGateway()).andReturn().getResponse();
+
+		assertThat(response.getContentAsString()).contains("The payment provider could not create the payment link.");
+		assertThat(PAYPHONE.linkRequests()).isEmpty();
+		entityManager.flush();
+		entityManager.clear();
+		assertThat(statusOf(onlyTransactionOf(m))).isEqualTo("FAILED");
+	}
+
 	// ---- result: action and on-demand check ----
 
 	@Test

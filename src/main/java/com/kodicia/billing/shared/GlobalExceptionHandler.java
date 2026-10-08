@@ -19,6 +19,32 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
 @RestControllerAdvice
 public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
+	/**
+	 * A stored secret names a key id that is not in the keyring (a retired key still protects it). Never a 500: the same
+	 * fixed 503 as a temporary outage, with no id, no value and no hint of the cause; the background paths already
+	 * retry such secrets with a fixed reason.
+	 */
+	@ExceptionHandler(com.kodicia.billing.crypto.UnknownKeyIdException.class)
+	org.springframework.http.ResponseEntity<ProblemDetail> handleUnknownKeyId(
+			com.kodicia.billing.crypto.UnknownKeyIdException ex) {
+		return org.springframework.http.ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+				.header("Retry-After", String.valueOf(DatabaseFailures.RETRY_AFTER_SECONDS))
+				.body(ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, DatabaseFailures.DETAIL));
+	}
+
+	/** A re-encryption run is already active, or cancel was asked with none active: the state does not allow it. */
+	@ExceptionHandler({ com.kodicia.billing.crypto.RotationAlreadyRunningException.class,
+			com.kodicia.billing.crypto.NoActiveRotationException.class })
+	ProblemDetail handleRotationState(RuntimeException ex) {
+		return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
+	}
+
+	/** Every stored secret is already under the active key. */
+	@ExceptionHandler(com.kodicia.billing.crypto.NothingToReencryptException.class)
+	ProblemDetail handleNothingToReencrypt(com.kodicia.billing.crypto.NothingToReencryptException ex) {
+		return ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_ENTITY, ex.getMessage());
+	}
+
 	@ExceptionHandler(TenantNotFoundException.class)
 	ProblemDetail handleNotFound(TenantNotFoundException ex) {
 		return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, ex.getMessage());

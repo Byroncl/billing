@@ -68,6 +68,9 @@ services:
       DB_USERNAME: ${DB_USERNAME:?DB_USERNAME is required}
       DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
       GATEWAY_CREDENTIALS_KEY: ${GATEWAY_CREDENTIALS_KEY:?GATEWAY_CREDENTIALS_KEY is required (base64 of 32 bytes)}
+      # Key rotation (scenario 9): empty/k0 until run-e2e.sh appends a second key and the active id to .env.e2e and recreates this container.
+      KODICIA_CRYPTO_KEYS: ${KODICIA_CRYPTO_KEYS:-}
+      KODICIA_CRYPTO_ACTIVE_KEY_ID: ${KODICIA_CRYPTO_ACTIVE_KEY_ID:-k0}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required (base64, at least 32 bytes)}
       PLATFORM_ADMIN_EMAIL: ${PLATFORM_ADMIN_EMAIL:?PLATFORM_ADMIN_EMAIL is required}
       PLATFORM_ADMIN_PASSWORD: ${PLATFORM_ADMIN_PASSWORD:?PLATFORM_ADMIN_PASSWORD is required}

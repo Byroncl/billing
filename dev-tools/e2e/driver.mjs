@@ -200,7 +200,12 @@ async function adminLogin() {
 
 // --- scenarios ----------------------------------------------------------------------------------------------------
 const scenarios = [];
-const scenario = (name, fn, extra = false, limitMs = SCENARIO_LIMIT_MS) => scenarios.push({ name, fn, extra, limitMs });
+// phase 1 = scenarios 1 to 8 (plus the baseline of scenario 9); phase 2 = scenario 9, run by run-e2e.sh AFTER it switched the
+// application to a second key. A `part` is a step of a scenario that reports a note when it passes (never a PASS line of its own).
+const scenario = (name, fn, extra = false, limitMs = SCENARIO_LIMIT_MS, { phase = 1, part = false } = {}) => scenarios.push({ name, fn, extra, limitMs, phase, part });
+const phaseArg = process.argv.indexOf('--phase');
+const PHASE = phaseArg >= 0 ? Number(process.argv[phaseArg + 1]) : 1;
+check(PHASE === 1 || PHASE === 2, 'usage: driver.mjs [--phase 1|2]');
 
 scenario('1 happy path: pay, link, approve, APPROVED, events, WEBHOOK job', async () => {
   await fake('POST', '/fake/reset');
@@ -427,10 +432,131 @@ scenario('8 EXTRA login lockout of one (account, address) pair and a real 429 fr
   }
 }, true, 150_000);
 
+// --- scenario 9: encryption key rotation --------------------------------------------------------------------------------------
+// Two steps around the key switch that run-e2e.sh makes between the phases. Nothing printed here is a key, a ciphertext or a plaintext:
+// the status endpoint returns key IDS and counts only.
+const COLUMN_NAMES = ['tenant_gateways.credentials_encrypted', 'tenant_settings.webhook_secret_encrypted', 'idempotency_keys.token_encrypted'];
+let adminAuth = null;
+async function adminHeaders() {
+  if (!adminAuth) {
+    const login = await adminLogin();
+    check(login.status === 200, `admin login answered ${login.status}`);
+    adminAuth = { Authorization: `Bearer ${jsonOf(login).accessToken}`, Accept: 'application/json' };
+  }
+  return adminAuth;
+}
+async function cryptoStatus() {
+  const res = await rawRequest('GET', `${API}/api/v1/admin/crypto/status`, { headers: await adminHeaders() });
+  check(res.status === 200, `crypto status answered HTTP ${res.status}`);
+  const body = jsonOf(res);
+  check(body && Array.isArray(body.keyIds) && Array.isArray(body.columns), 'the crypto status has an unexpected shape');
+  check(COLUMN_NAMES.every((n) => body.columns.some((c) => c.name === n)), 'the crypto status does not list the three encrypted columns');
+  return body;
+}
+const cryptoPost = async (p) => rawRequest('POST', `${API}/api/v1/admin/crypto${p}`, { headers: await adminHeaders() });
+const countsOf = (st) => JSON.stringify(Object.fromEntries(st.columns.map((c) => [c.name, c.counts])));
+/** Stored values that are NOT under the active key (legacy, an old key, unknown). */
+const pendingOf = (st) => st.columns.reduce((n, c) => n + Object.entries(c.counts).filter(([k]) => k !== st.activeKeyId).reduce((m, [, v]) => m + v, 0), 0);
+const processedOf = (run) => run.columns.reduce((n, c) => n + c.processed, 0);
+
+/** Polls with the driver's own timer until fn returns a truthy value (bounded). */
+async function until(fn, ms, what, stepMs = 1500) {
+  const t0 = Date.now();
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() - t0 > ms) throw new Error(`timeout waiting for ${what}`);
+    await sleep(stepMs);
+  }
+}
+
+scenario('9 (part 1 of 2) before the key switch: only k0 is configured and active', async () => {
+  const st = await cryptoStatus();
+  if (st.keyIds.includes('k1')) {
+    check(st.activeKeyId === 'k1', `the keyring has k1 but the active key is ${st.activeKeyId}`);
+    return 'the application already runs with k0 and k1, k1 active (an earlier run switched it): the baseline is skipped';
+  }
+  check(JSON.stringify(st.keyIds) === '["k0"]' && st.activeKeyId === 'k0', `before the switch the keyring is ${JSON.stringify(st.keyIds)} with ${st.activeKeyId} active`);
+  for (const c of st.columns) {
+    check(Object.keys(c.counts).every((k) => ['k0', 'legacy', 'unknown'].includes(k)), `${c.name} counts keys other than k0, legacy, unknown: ${Object.keys(c.counts).join(',')}`);
+    check(c.counts.unknown === 0, `${c.name} holds ${c.counts.unknown} rows under an unknown key`);
+  }
+  check(st.retirableKeyIds.length === 0, 'a key is retirable although only the active one exists');
+  const total = st.columns.reduce((n, c) => n + c.counts.k0 + c.counts.legacy, 0);
+  check(total >= 3, `expected at least the gateway credentials, the webhook secret and an idempotency token under k0, found ${total}`);
+  return `status before the switch: keys [k0], active k0, ${total} stored secrets all under k0 or legacy (${st.columns.map((c) => `${c.name.split('.')[0]}=${c.counts.k0 + c.counts.legacy}`).join(', ')}); ids and counts only`;
+}, true, 60_000, { part: true });
+
+scenario('9 EXTRA key rotation: second key, dry run, re-encrypt, pay with the re-encrypted credentials, webhook secret still readable', async () => {
+  const notes = [];
+  // (b) after the application container was recreated with the second key
+  let st = await cryptoStatus();
+  check(JSON.stringify(st.keyIds) === '["k0","k1"]' && st.activeKeyId === 'k1', `after the switch the keyring is ${JSON.stringify(st.keyIds)} with ${st.activeKeyId} active (expected [k0,k1], k1 active)`);
+  const pending = pendingOf(st);
+  notes.push(`keys [k0,k1], active k1, ${pending} secrets still not under k1`);
+  if (pending > 0) {
+    check(st.columns.some((c) => c.counts.k0 + c.counts.legacy > 0), 'pending rows exist but none is under k0 or legacy');
+    // (c) dry run: counts only, nothing written
+    const before = countsOf(st);
+    const dry = await cryptoPost('/reencrypt?dryRun=true&batchSize=50');
+    check(dry.status === 202, `the dry run answered HTTP ${dry.status}`);
+    const dryRun = await until(async () => { const s = await cryptoStatus(); return s.lastRun && s.lastRun.status !== 'RUNNING' ? s : null; }, 90_000, 'the dry run to finish');
+    check(dryRun.lastRun.status === 'COMPLETED' && dryRun.lastRun.dryRun === true, `the dry run ended ${dryRun.lastRun.status}`);
+    check(countsOf(dryRun) === before, 'the dry run changed the stored counts');
+    check(processedOf(dryRun.lastRun) === pending, `the dry run reported ${processedOf(dryRun.lastRun)} would-be rows, expected ${pending}`);
+    notes.push(`dry run COMPLETED reporting ${pending} rows, counts unchanged`);
+    // (d) the real run, watched through the status endpoint
+    const start = await cryptoPost('/reencrypt');
+    check(start.status === 202, `the re-encryption answered HTTP ${start.status}`);
+    const runId = jsonOf(start)?.runId;
+    check(typeof runId === 'string', 'the run has no id');
+    const done = await until(async () => { const s = await cryptoStatus(); return s.lastRun && s.lastRun.runId === runId && s.lastRun.status !== 'RUNNING' ? s : null; }, 120_000, 'the re-encryption to finish');
+    check(done.lastRun.status === 'COMPLETED' && done.lastRun.dryRun === false, `the re-encryption ended ${done.lastRun.status}`);
+    for (const c of done.columns) {
+      check(c.counts.k0 === 0 && c.counts.legacy === 0 && c.counts.unknown === 0, `${c.name} still has old rows after the run: ${JSON.stringify(c.counts)}`);
+    }
+    check(done.columns.reduce((n, c) => n + c.counts.k1, 0) >= pending, 'the rows are not under k1');
+    check(done.lastRun.columns.every((c) => c.failed.UNKNOWN_KEY === 0 && c.failed.CORRUPT === 0 && c.failed.CONFLICT === 0), 'the run reported failures');
+    check(processedOf(done.lastRun) === pending, `the run processed ${processedOf(done.lastRun)} rows, expected ${pending}`);
+    check(done.retirableKeyIds.includes('k0'), 'k0 is not reported as retirable after the run');
+    notes.push(`re-encrypted ${pending} rows, old counts 0, retirableKeyIds [${done.retirableKeyIds.join(',')}]`);
+    st = done;
+  } else {
+    check(st.retirableKeyIds.includes('k0'), 'nothing is pending but k0 is not reported as retirable');
+    notes.push('already rotated by an earlier run (nothing pending, k0 retirable)');
+  }
+  // 422 when nothing is pending: expected both after the run above and on a second run of this scenario
+  const again = await cryptoPost('/reencrypt');
+  check(again.status === 422, `starting again with nothing pending answered HTTP ${again.status} (expected 422)`);
+  const cancel = await cryptoPost('/reencrypt/cancel');
+  check(cancel.status === 409, `cancel with no active run answered HTTP ${cancel.status} (expected 409)`);
+  notes.push('a new run answers 422 (nothing pending), cancel without a run 409');
+  // (e) pay with the RE-ENCRYPTED gateway credentials: the fake only creates a link for a request with a Bearer token and a storeId
+  await fake('POST', '/fake/reset');
+  const run = await payAndAwait('e2e-rotated');
+  const links = (await fake('GET', '/fake/links')).body;
+  check(links.some((l) => l.ref === run.ref && l.storeId === 'e2e-store'), 'the fake did not receive the tenant credentials (storeId) after the rotation');
+  await sleep(2000);
+  check((await fake('POST', `/fake/approve/${run.ref}`)).status === 200, 'the fake did not accept the approval');
+  const final = await waitState(run, isFinal, 40_000, 'the final state');
+  check(final.status === 'APPROVED', `the widget ended ${final.status}`);
+  const tx = await transactionOf(run.external);
+  check(tx.status === 'APPROVED', `the merchant API says ${tx.status}`);
+  notes.push('paid APPROVED with the re-encrypted gateway credentials (the fake received a Bearer token and storeId e2e-store)');
+  // (f) the webhook secret still decrypts: WebhookJobHandler decrypts the secret BEFORE it checks the destination address, so a
+  // job whose recorded reason is BLOCKED_ADDRESS (the loopback URL, nothing is sent) got through the decryption; SECRET_UNAVAILABLE would mean it failed.
+  const reason = await until(async () => psql(`SELECT coalesce(j.last_error, '') FROM outbox_jobs j JOIN transactions t ON t.id = j.aggregate_id WHERE j.type = 'WEBHOOK' AND t.public_id = '${tx.publicId}'`), 45_000, 'the webhook job to be attempted');
+  check(reason !== 'SECRET_UNAVAILABLE', 'the webhook job could not decrypt the secret after the rotation (SECRET_UNAVAILABLE)');
+  check(reason === 'BLOCKED_ADDRESS', `the webhook job reason is ${reason} (expected BLOCKED_ADDRESS)`);
+  notes.push('WEBHOOK job reason BLOCKED_ADDRESS, not SECRET_UNAVAILABLE: the secret was decrypted before the SSRF block (nothing was sent)');
+  return notes.join('; ');
+}, true, 300_000, { phase: 2 });
+
 // --- runner -------------------------------------------------------------------------------------------------------
 let failed = 0;
+let passed = 0;
 const started = Date.now();
-for (const sc of scenarios) {
+for (const sc of scenarios.filter((s) => s.phase === PHASE)) {
   const t = Date.now();
   let timer;
   try {
@@ -438,8 +564,15 @@ for (const sc of scenarios) {
       sc.fn(),
       new Promise((_, rej) => { timer = setTimeout(() => rej(new Error(`scenario exceeded ${sc.limitMs / 1000} s`)), sc.limitMs); }),
     ]);
-    console.log(`PASS ${sc.name} (${((Date.now() - t) / 1000).toFixed(1)} s)`);
-    if (note) console.log(`     ${note}`);
+    if (sc.part) {
+      // A step of a scenario that finishes in the other phase: its note is shown, the scenario's PASS line comes later.
+      console.log(`     ${sc.name}: ${note ?? 'ok'}`);
+    }
+    else {
+      passed += 1;
+      console.log(`PASS ${sc.name} (${((Date.now() - t) / 1000).toFixed(1)} s)`);
+      if (note) console.log(`     ${note}`);
+    }
   } catch (e) {
     failed += 1;
     console.log(`FAIL ${sc.name}: ${String(e && e.message ? e.message : e).slice(0, 240)}`);
@@ -447,5 +580,5 @@ for (const sc of scenarios) {
     clearTimeout(timer);
   }
 }
-console.log(`E2E driver: ${scenarios.length - failed} passed, ${failed} failed (${((Date.now() - started) / 1000).toFixed(1)} s)`);
+console.log(`E2E driver (phase ${PHASE}): ${passed} passed, ${failed} failed (${((Date.now() - started) / 1000).toFixed(1)} s)`);
 process.exit(failed === 0 ? 0 : 1);

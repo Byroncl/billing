@@ -26,7 +26,7 @@ Container names: `kodicia-e2e-db`, `kodicia-e2e-app`, `kodicia-e2e-payphone-fake
 ```
 bash dev-tools/e2e/up.sh        # check ports, generate .env.e2e, build, start, wait until healthy
 bash dev-tools/e2e/seed.sh      # tenant, settings, API key, PAYPHONE gateway (fake credentials), .session.json
-bash dev-tools/e2e/run-e2e.sh   # 9 scenarios (1 to 8 node, 9 bash), PASS/FAIL per line, exit code 1 on any FAIL (about 2 min 30 s)
+bash dev-tools/e2e/run-e2e.sh   # 10 scenarios (1 to 9 node, 10 bash), PASS/FAIL per line, exit code 1 on any FAIL (about 3 min; recreates the app container once)
 bash dev-tools/e2e/demo.sh      # optional: serve the widget demo page and print api-base, public key and a fresh token
 bash dev-tools/e2e/down.sh      # stop the demo, remove containers, network, volume and generated files
 ```
@@ -46,7 +46,11 @@ If you run compose by hand, always pass it (and never run `docker compose config
   fake credentials `{"token":"e2e-token","storeId":"e2e-store"}`. Writes `.session.json` (secret key, public key,
   tenant id, api base). The webhook URL exists only so the `WEBHOOK` outbox job is created at final status: the
   application's SSRF guard blocks loopback addresses, so nothing is ever sent.
-- `run-e2e.sh`: runs `driver.mjs`.
+- `run-e2e.sh`: runs `driver.mjs --phase 1` (scenarios 1 to 8 plus the baseline step of scenario 9), then `switch_to_second_key`
+  (in `lib.sh`: appends a freshly generated second key and the active id `k1` to `.env.e2e`, never printed, and recreates ONLY the
+  app container with `docker compose ... up -d --no-deps app`, then waits for it to be healthy), then `driver.mjs --phase 2`
+  (scenario 9). The exit code is non-zero when either phase has a FAIL. NOTE: the application container is RECREATED in the
+  middle of the run (same name, new container; the database and the fake keep running).
 - `demo.sh`: starts the JDK's `jwebserver` on `127.0.0.1:8099` serving the widget project (`WIDGET_DIR`, default
   `../kodicia-widget`), creates one fresh checkout session and prints ONLY the demo URL, api-base, public key and the
   one-time token to paste into the page. Run it again for another token. Against the fake, open the payment URL that the
@@ -97,7 +101,24 @@ header must be sent) and a stub window.
    machine because the application sees one address) may still be empty, so the driver's own admin login (scenarios 7 and 8)
    waits the `Retry-After` seconds of a `429` (capped at 70 s) and retries ONCE. Scenario 8 has a longer time limit for that.
 
-9. EXTRA, support tools (T38b), `scenario9-support-tools.sh` (bash and curl only, run by `run-e2e.sh` after the driver; it creates
+9. EXTRA, encryption key rotation (T37b). It needs the application restarted with a second key, so it is split in two phases. It runs in
+   two phases around the switch made by `run-e2e.sh` (see above). Phase 1 only checks the baseline (printed as a note, no PASS
+   line of its own): `GET /api/v1/admin/crypto/status` shows the keyring `[k0]` with `k0` active and the three encrypted columns
+   (`tenant_gateways.credentials_encrypted`, `tenant_settings.webhook_secret_encrypted`, `idempotency_keys.token_encrypted`)
+   holding only `k0`/`legacy` values. Phase 2, against the recreated application, is the scenario's PASS line: (b) the status
+   shows `[k0, k1]` with `k1` active and the old rows still under `k0`; (c) `POST .../reencrypt?dryRun=true` completes and the
+   counts are unchanged (nothing written); (d) `POST .../reencrypt` completes (the driver polls the status with its own bounded
+   timers), every old count is 0, nothing failed, and `retirableKeyIds` contains `k0`; a new start answers `422` (nothing
+   pending) and cancel without a run `409`; (e) a payment with the RE-ENCRYPTED gateway credentials is APPROVED and the fake
+   recorded the storeId (the fake refuses a link request without a Bearer token); (f) the `WEBHOOK` job of that transaction has
+   the recorded reason `BLOCKED_ADDRESS` (the loopback URL, nothing is sent) and not `SECRET_UNAVAILABLE`: the handler decrypts
+   the signing secret BEFORE it checks the destination address, so reaching the address check proves the re-encrypted secret
+   was decrypted. No key, ciphertext or plaintext is printed (the status shows ids and counts only).
+
+   Re-running `run-e2e.sh` on a stack that was already rotated: the env file already names the second key, so nothing is
+   changed or restarted, scenario 9 finds nothing pending (the expected `422`), and still pays and checks the webhook.
+
+10. EXTRA, support tools (T38b), `scenario10-support-tools.sh` (bash and curl only, run by `run-e2e.sh` last, after scenario 9; it creates
    its own two tenants, keys and a paid transaction through the real API, and reads the platform admin login from the env file;
    the admin login waits once for the per-IP limiter that scenario 8 may have emptied). One payment is approved through the
    fake; the tenant's webhook URL (`https://127.0.0.1:9/e2e-webhook`) is blocked by the SSRF guard, so the delivery log records
@@ -151,10 +172,10 @@ or any body.
 For YOU, with your own credentials. Nothing in this harness ever runs it.
 
 1. Rebuild and restart your own stack to the CURRENT code first (`docker compose up -d --build`, your `kodicia-billing`
-   project). Flyway will apply migrations V14 to V22 to your database: V14 admin report indexes, V15 public key of the API keys,
+   project). Flyway will apply migrations V14 to V23 to your database: V14 admin report indexes, V15 public key of the API keys,
    V16 Payphone link columns (short client reference, payment link), V17 idempotency scoped per API key, V18 transaction
    statuses and the events table, V19 gateway capabilities, V20 link queue and status budget state, V21 gateway notification
-   key, V22 login attempts (the durable login lockout). Back up the database first if it holds data you care about. `kodicia.public-base-url` is NOT needed for this test; the
+   key, V22 login attempts (the durable login lockout), V23 the encryption key rotation run table. Back up the database first if it holds data you care about. `kodicia.public-base-url` is NOT needed for this test; the
    real notification URL (register it in the Payphone portal) is a separate optional step described in `odd/HANDOFF.md`
    ("Payphone external notification (T29)").
 2. Make sure a platform admin exists (the `PLATFORM_ADMIN_EMAIL` / `PLATFORM_ADMIN_PASSWORD` bootstrap, see `odd/HANDOFF.md`).
