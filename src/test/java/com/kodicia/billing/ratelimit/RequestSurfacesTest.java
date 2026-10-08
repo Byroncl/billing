@@ -6,6 +6,7 @@ import static com.kodicia.billing.ratelimit.RequestSurfaces.Surface.EXEMPT;
 import static com.kodicia.billing.ratelimit.RequestSurfaces.Surface.MALFORMED;
 import static com.kodicia.billing.ratelimit.RequestSurfaces.Surface.MERCHANT;
 import static com.kodicia.billing.ratelimit.RequestSurfaces.Surface.OTHER;
+import static com.kodicia.billing.ratelimit.RequestSurfaces.Surface.TENANT;
 import static com.kodicia.billing.ratelimit.RequestSurfaces.Surface.WEBHOOKS;
 import static com.kodicia.billing.ratelimit.RequestSurfaces.Surface.WIDGET;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -63,6 +64,20 @@ class RequestSurfacesTest {
 				Arguments.of("/api/v1/Tenants/x", ADMIN), Arguments.of("//api/v1/tenants", ADMIN),
 				Arguments.of("/api/v1/tenants;a=b", ADMIN), Arguments.of("/api/v1/%74enants", ADMIN),
 				Arguments.of("/api/v1/./gateways", ADMIN), Arguments.of("/x/../api/v1/platform-users", ADMIN),
+				// tenant portal (T40c): strict segment match like the merchant prefix, NOT a look-alike match like the admin ones
+				Arguments.of("/api/v1/tenant", TENANT), Arguments.of("/api/v1/tenant/me", TENANT),
+				Arguments.of("/api/v1/tenant/", TENANT), Arguments.of("//api//v1//tenant/x", TENANT),
+				Arguments.of("/api/v1/./tenant/x", TENANT), Arguments.of("/api/v1/tenant/../tenant/x", TENANT),
+				Arguments.of("/x/../api/v1/tenant/x", TENANT), Arguments.of("/api/v1/tenant;a=b/x", TENANT),
+				Arguments.of("/api/v1/tenant/x;a=b", TENANT), Arguments.of("/api/v1/%74enant/x", TENANT),
+				Arguments.of("/API/V1/TENANT/x", TENANT), Arguments.of("/api/v1/tenants/../tenant/x", TENANT),
+				Arguments.of("/actuator/../api/v1/tenant/x", TENANT), Arguments.of("/scalar/../api/v1/tenant/me", TENANT),
+				Arguments.of("/api/v1/tenant%2Fme", TENANT),
+				// the admin prefix /api/v1/tenants and the tenant prefix never swallow each other
+				Arguments.of("/api/v1/tenants/tenant", ADMIN), Arguments.of("/api/v1/tenants/../tenants/x", ADMIN),
+				Arguments.of("/api/v1/tenantx", OTHER), Arguments.of("/api/v1/tenant-not", OTHER),
+				Arguments.of("/api/v1/tenan", OTHER), Arguments.of("/api/v1/merchant/tenant", MERCHANT),
+				Arguments.of("/api/v1/auth/tenant/login", AUTH),
 				// never limited
 				Arguments.of("/actuator", EXEMPT), Arguments.of("/actuator/health", EXEMPT),
 				Arguments.of("/actuator/health/liveness", EXEMPT), Arguments.of("/actuator/health/readiness", EXEMPT),
@@ -111,6 +126,22 @@ class RequestSurfacesTest {
 				"/api/v1/platform-users", "/api/v1/admin");
 	}
 
+	@Test
+	void theTenantPrefixIsOneConstantAndEveryRouteUnderItIsClassifiedExactlyOnce() {
+		assertThat(RequestSurfaces.TENANT_PREFIX).isEqualTo("/api/v1/tenant");
+		assertThat(RequestSurfaces.ADMIN_PREFIXES).doesNotContain(RequestSurfaces.TENANT_PREFIX);
+		for (String path : List.of("", "/", "/me", "/transactions", "/transactions/x/events", "/reports/summary", "/refunds/x",
+				"/a/b/c/d", "/a;b=c/d")) {
+			assertThat(RequestSurfaces.classify(request(RequestSurfaces.TENANT_PREFIX + path))).as(path).isEqualTo(TENANT);
+		}
+		// no other prefix of the limiter claims a tenant path, and the tenant prefix claims none of theirs
+		for (String other : List.of(RequestSurfaces.AUTH_PREFIX, RequestSurfaces.MERCHANT_PREFIX, RequestSurfaces.WIDGET_PREFIX,
+				RequestSurfaces.WEBHOOKS_PREFIX, "/api/v1/tenants", "/api/v1/gateways", "/api/v1/platform-users", "/api/v1/admin")) {
+			assertThat(RequestSurfaces.classify(request(other + "/x"))).as(other).isNotEqualTo(TENANT);
+			assertThat(RequestSurfaces.classify(request(other))).as(other).isNotEqualTo(TENANT);
+		}
+	}
+
 	static Stream<Arguments> keys() {
 		return Stream.of(Arguments.of("/api/v1/webhooks/payphone/AbC_-123/NotificacionPago", "AbC_-123"),
 				Arguments.of("/api/v1/webhooks/payphone/AbC/NotificacionPago", "AbC"),
@@ -136,6 +167,6 @@ class RequestSurfacesTest {
 	@Test
 	void theSurfaceNamesAreStable() {
 		assertThat(List.of(Surface.values())).extracting(Enum::name).containsExactly("AUTH", "MERCHANT", "WIDGET",
-				"WEBHOOKS", "ADMIN", "MALFORMED", "EXEMPT", "OTHER");
+				"WEBHOOKS", "ADMIN", "TENANT", "MALFORMED", "EXEMPT", "OTHER");
 	}
 }

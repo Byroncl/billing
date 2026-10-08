@@ -25,6 +25,23 @@ class PermissionEnforcementConfig {
 	 */
 	static final int ORDER = 13;
 
+	/**
+	 * After the tenant authentication filter (14) and after the per tenant user limiter (15), for the same two reasons as
+	 * {@link #ORDER}: only an authenticated tenant user is ever checked, and the limiter is what keeps a flood of forbidden
+	 * requests from becoming a flood of permission statements.
+	 */
+	static final int TENANT_ORDER = 16;
+
+	@Bean
+	FilterRegistrationBean<TenantPermissionEnforcementFilter> tenantPermissionEnforcementFilter(
+			@Qualifier("requestMappingHandlerMapping") ObjectProvider<RequestMappingHandlerMapping> mapping,
+			ObjectProvider<EffectivePermissionService> permissions) {
+		FilterRegistrationBean<TenantPermissionEnforcementFilter> bean = new FilterRegistrationBean<>(
+				new TenantPermissionEnforcementFilter(mapping::getIfAvailable, permissions::getIfAvailable));
+		bean.setOrder(TENANT_ORDER);
+		return bean;
+	}
+
 	@Bean
 	FilterRegistrationBean<PermissionEnforcementFilter> permissionEnforcementFilter(
 			@Qualifier("requestMappingHandlerMapping") ObjectProvider<RequestMappingHandlerMapping> mapping,

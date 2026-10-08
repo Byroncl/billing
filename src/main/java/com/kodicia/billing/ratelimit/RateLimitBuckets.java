@@ -18,6 +18,8 @@ public final class RateLimitBuckets {
 	public static final String WEBHOOK_KEY = "webhook-key";
 	public static final String WEBHOOK_IP = "webhook-ip";
 	public static final String ADMIN_USER = "admin-user";
+	/** Per authenticated tenant user ({@code /api/v1/tenant/**}), charged after the tenant authentication filter. */
+	public static final String TENANT_USER = "tenant-user";
 
 	/**
 	 * Durable login lockout (T36b), not a token bucket: {@code allowed} counts login attempts whose (account, address)
@@ -29,7 +31,7 @@ public final class RateLimitBuckets {
 	public static final String LOGIN_LOCKOUT_STARTED = "login-lockout-started";
 
 	public static final List<String> ALL = List.of(IP, LOGIN_IP, MERCHANT_KEY, MERCHANT_CREATE_SESSION,
-			MERCHANT_INVALID_IP, WIDGET_TOKEN, WIDGET_IP, WEBHOOK_KEY, WEBHOOK_IP, ADMIN_USER);
+			MERCHANT_INVALID_IP, WIDGET_TOKEN, WIDGET_IP, WEBHOOK_KEY, WEBHOOK_IP, ADMIN_USER, TENANT_USER);
 
 	private RateLimitBuckets() {
 	}

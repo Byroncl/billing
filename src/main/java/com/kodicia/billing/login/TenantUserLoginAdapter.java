@@ -9,7 +9,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * Login source for tenant users: the existing {@code users} table. The user must be active and not blocked AND its
- * tenant must be active and not blocked. Tokens of this kind are issued but nothing consumes them yet.
+ * tenant must be active and not blocked. Tokens of this kind open the tenant portal ({@code /api/v1/tenant/**}), where
+ * {@code TenantAuthenticationFilter} re-checks the user and its tenant on every request.
  */
 @Component
 public class TenantUserLoginAdapter implements LoginAdapter {

@@ -40,6 +40,17 @@ class RateLimitPropertiesTest {
 		assertLimit(p.webhookKey(), 120, 120);
 		assertLimit(p.webhookIp(), 300, 300);
 		assertLimit(p.adminUser(), 600, 600);
+		assertLimit(p.tenantUser(), 600, 600);
+	}
+
+	@Test
+	void theTenantUserLimitIsConfigurableLikeTheOthers() {
+		RateLimitProperties p = bind(Map.of("kodicia.ratelimit.tenant-user.per-minute", "30", "kodicia.ratelimit.tenant-user.burst", "7"));
+		assertLimit(p.tenantUser(), 30, 7);
+		assertThat(bind(Map.of("kodicia.ratelimit.tenant-user.per-minute", "0")).tenantUser().active()).isFalse();
+		assertThatThrownBy(() -> bind(Map.of("kodicia.ratelimit.tenant-user.burst", "1000001"))).isInstanceOf(BindException.class);
+		assertThatThrownBy(() -> bind(Map.of("kodicia.ratelimit.tenant-user.per-minute", "-1"))).isInstanceOf(BindException.class);
+		assertThat(bind(Map.of()).toString()).contains("tenantUser=");
 	}
 
 	private static void assertLimit(RateLimitProperties.Limit limit, int perMinute, int burst) {

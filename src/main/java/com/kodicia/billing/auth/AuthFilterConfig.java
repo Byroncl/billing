@@ -24,6 +24,25 @@ class AuthFilterConfig {
 		return bean;
 	}
 
+	/**
+	 * Tenant portal authentication. Appended after the existing chain (platform 8, preflight 9, api key 10, checkout token 11,
+	 * admin limiter 12, platform permission 13) with its own numbers 14 (this filter), 15 (per tenant user limiter, see
+	 * {@code RateLimitConfig}) and 16 (tenant permission check, see {@code PermissionEnforcementConfig}). The tenant prefix
+	 * {@code /api/v1/tenant} is disjoint from every prefix of the other filters, so no request meets two of them and the order
+	 * between the areas does not matter; within the area the order is the one that matters: the pre-authentication limiter (5)
+	 * first, then who the caller is (14), then how often it calls (15), then what it may do (16).
+	 */
+	static final int TENANT_ORDER = 14;
+
+	@Bean
+	FilterRegistrationBean<TenantAuthenticationFilter> tenantAuthenticationFilter(
+			ObjectProvider<AccessTokenVerifier> verifier, ObjectProvider<TenantUserLookup> users) {
+		FilterRegistrationBean<TenantAuthenticationFilter> bean = new FilterRegistrationBean<>(
+				new TenantAuthenticationFilter(verifier, users));
+		bean.setOrder(TENANT_ORDER);
+		return bean;
+	}
+
 	@Bean
 	FilterRegistrationBean<ApiKeyAuthenticationFilter> apiKeyAuthenticationFilter(ApiKeyAuthenticator authenticator) {
 		FilterRegistrationBean<ApiKeyAuthenticationFilter> bean = new FilterRegistrationBean<>(

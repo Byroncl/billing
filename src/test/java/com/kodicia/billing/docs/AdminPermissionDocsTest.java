@@ -93,6 +93,9 @@ class AdminPermissionDocsTest {
 				continue;
 			}
 			for (String pattern : e.getKey().getPathPatternsCondition().getPatternValues()) {
+				if (pattern.startsWith("/api/v1/tenant/")) {
+					continue; // the tenant portal (T40c) has its own group and its own test: TenantPortalDocsTest
+				}
 				for (var method : e.getKey().getMethodsCondition().getMethods()) {
 					JsonNode op = admin.at("/paths/" + pattern.replace("/", "~1") + "/" + method.name().toLowerCase());
 					assertThat(op.isMissingNode()).as(method + " " + pattern).isFalse();

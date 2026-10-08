@@ -14,7 +14,7 @@ throwaway.
 | `up.sh`, `seed.sh`, `run-e2e.sh`, `demo.sh`, `down.sh` | The sequence (see below). |
 | `seed-real.sh` | For YOU only: seeds your own stack against the real Payphone. The harness never runs it. |
 | `driver.mjs`, `jsonx.mjs`, `lib.sh` | The scenario driver (node), a tiny JSON helper (no `jq` needed) and shared shell helpers. |
-| `scenario10-support-tools.sh`, `scenario11-refunds.sh`, `scenario12-roles-permissions.sh` | The three bash and curl scenarios run by `run-e2e.sh` after the driver. |
+| `scenario10-support-tools.sh`, `scenario11-refunds.sh`, `scenario12-roles-permissions.sh`, `scenario13-tenant-portal.sh` | The four bash and curl scenarios run by `run-e2e.sh` after the driver. |
 | `.env.e2e`, `.session.json`, `.demo.pid` | Generated, mode 600, git-ignored, deleted by `down.sh`. |
 
 Ports, all on `127.0.0.1` only: database `5434`, application `8082`, fake Payphone `8090`, demo page `8099`.
@@ -27,7 +27,7 @@ Container names: `kodicia-e2e-db`, `kodicia-e2e-app`, `kodicia-e2e-payphone-fake
 ```
 bash dev-tools/e2e/up.sh        # check ports, generate .env.e2e, build, start, wait until healthy
 bash dev-tools/e2e/seed.sh      # tenant, settings, API key, PAYPHONE gateway (fake credentials), .session.json
-bash dev-tools/e2e/run-e2e.sh   # 12 scenarios (1 to 9 node, 10 to 12 bash), PASS/FAIL per line, exit code 1 on any FAIL (about 4 min; recreates the app container once)
+bash dev-tools/e2e/run-e2e.sh   # 13 scenarios (1 to 9 node, 10 to 13 bash), PASS/FAIL per line, exit code 1 on any FAIL (about 4 min; recreates the app container once)
 bash dev-tools/e2e/demo.sh      # optional: serve the widget demo page and print api-base, public key and a fresh token
 bash dev-tools/e2e/down.sh      # stop the demo, remove containers, network, volume and generated files
 ```
@@ -170,6 +170,27 @@ header must be sent) and a stub window.
    `roleIds` gets `READ_ONLY` (`[]` means no role). There is no failing login in this scenario, so no lockout can touch the admin.
    At the end every user it created is deactivated and its operator role deleted (inactive users never count as `SUPER_ADMIN` holders;
    leftovers of a failed run, active users named `e2e-roles-*`, are deactivated at the start of the next run).
+13. EXTRA, tenant portal (T40c), `scenario13-tenant-portal.sh` (bash and curl only, run by `run-e2e.sh` last, after scenario 12). Same login
+   retry on `429` as scenario 12 (platform login for the admin, `POST /api/v1/auth/tenant/login` for the tenant users), and it needs
+   the fake Payphone (it makes one payment per tenant through the widget flow, not approved: the portal shows any status). It creates
+   TWO tenants (A and B, each with a PAYPHONE gateway, a key and its allowed origin) and three tenant users with unique names:
+   A's user created WITHOUT `roleIds` (so it gets the default `VIEWER`), B's user, and a user of A created with `roleIds: []`.
+   (a) `GET /api/v1/tenant/me` answers `200` with the user, the tenant (public id and name), `roles: ["VIEWER"]` and the effective
+   permissions (`transactions:read`, `reports:read`, no write); a user with NO role gets `200` with empty roles and permissions.
+   (b) A's user lists its own transactions, reads the detail and the events timeline, and the summary report.
+   (c) Isolation both ways: B's user gets `404` (the body of a missing id, compared after masking the id) for A's transaction detail and
+   events, B's list contains only B's payment and A's list never B's, and a `tenantPublicId` in the query changes nothing.
+   (d) Permissions are read on every request: in the portal v0 every TENANT system role holds `transactions:read` and `reports:read`,
+   so no system role lacks a portal permission; the scenario therefore makes a CUSTOM `TENANT` role of tenant A that holds only
+   `reports:read` (admin role API), gives it to A's user with `PUT /api/v1/tenants/{t}/users/{u}/roles` and shows, with the SAME token, `403`
+   with `requiredPermission` = `transactions:read` on the list, detail and events while the summary and `/me` stay `200` (`/me` then
+   lists exactly that role and `reports:read`); giving `VIEWER` back applies on the very next request; the no-role user gets `403`
+   with its code everywhere except `/me`. (e) A platform token on `/api/v1/tenant/me` is `403` ("requires a tenant access token", no
+   `requiredPermission`) and a tenant token on `/api/v1/tenants`, `/gateways`, `/platform-users` and `/admin/ops/audit` is `403`; no
+   token, a malformed token, a token with a forged signature and a non-Bearer scheme are the same generic `401` (same body). (f)
+   Deactivating the user through the admin API makes the SAME token `401` at once, and activating it brings it back. (g) No portal body
+   carries a numeric internal id, a password hash, a gateway credential or a tenant id field. At the end the users are deactivated and
+   the custom role is deleted; the tenants stay (like every other scenario). There is no failing login, so no lockout can trigger.
 
 ### E2E rate limits (T36a/T36b) in the stack
 

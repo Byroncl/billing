@@ -35,7 +35,8 @@ class RateLimitDisabledTest {
 		assertThat(context.getBeanNamesForType(RateLimiterRegistry.class)).isEmpty();
 		assertThat(context.getBeanNamesForType(RateLimitSweeper.class)).isEmpty();
 		assertThat(context.getBeansOfType(FilterRegistrationBean.class).values())
-				.noneMatch(r -> r.getFilter() instanceof RateLimitFilter || r.getFilter() instanceof AdminRateLimitFilter);
+				.noneMatch(r -> r.getFilter() instanceof RateLimitFilter || r.getFilter() instanceof AdminRateLimitFilter
+							|| r.getFilter() instanceof TenantRateLimitFilter);
 		assertThat(context.getBeansOfType(RateLimitStats.class)).hasSize(1);
 	}
 

@@ -1,6 +1,7 @@
 package com.kodicia.billing.docs;
 
 import com.kodicia.billing.auth.PlatformAuthenticationFilter;
+import com.kodicia.billing.auth.TenantAuthenticationFilter;
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.info.Info;
@@ -66,12 +67,39 @@ class OpenApiConfig {
 								.description("Short-lived platform access token returned by `POST /api/v1/auth/platform/login`.")));
 	}
 
+	/** The tenant portal (tenant users' own view); its path comes from the one constant the authentication filter uses. */
+	@Bean
+	GroupedOpenApi tenantApi() {
+		return group("tenant", "Tenant API",
+				"The tenant portal: what a tenant's own users see of their tenant. Every endpoint requires "
+						+ "`Authorization: Bearer <accessToken>` with a **tenant** token (log in at `POST /api/v1/auth/tenant/login`); a "
+						+ "platform token is refused with 403, and so is a tenant token on the Admin API. Tokens are short-lived; the user "
+						+ "AND its tenant are checked on every request, so deactivating or blocking either cuts the user off immediately "
+						+ "(the same generic 401 as a bad token). Every endpoint is scoped to the tenant of the token: there is no tenant "
+						+ "parameter anywhere, and another tenant's resource is a 404.\n\n"
+						+ "**Permissions:** every operation either needs a TENANT permission (`resource:action`, for example "
+						+ "`transactions:read`) granted through the roles of the tenant user, or is explicitly **authenticated only** "
+						+ "(`GET /api/v1/tenant/me`). The code is shown on each operation (extension `x-required-permission`, generated "
+						+ "from the code, and in its description); an authenticated-only operation carries `x-authenticated-only`. A user "
+						+ "whose roles do not grant the code gets `403` with the fixed detail `The required permission is missing.` and "
+						+ "the property `requiredPermission`. Roles are read on every request (no cache), so a role change applies to the "
+						+ "next call with the same token. An endpoint that declares neither is denied by default.\n\n"
+						+ "**System roles** (assigned by Kodicia staff, or by `roleIds` when a user is created; a new user gets `VIEWER`): "
+						+ "`OWNER` (every tenant permission), `ADMIN` (everything except `roles:write`), `FINANCE` (transactions, reports "
+						+ "and refunds) and `VIEWER` (every `:read`). In this first version of the portal all four can read the "
+						+ "transactions and the summary report.",
+				new String[] { TenantAuthenticationFilter.PREFIX + "/**" },
+				schemes(BEARER_AUTH,
+						new SecurityScheme().type(SecurityScheme.Type.HTTP).scheme("bearer").bearerFormat("JWT")
+								.description("Short-lived tenant access token returned by `POST /api/v1/auth/tenant/login`.")));
+	}
+
 	/** Public: the login endpoints that hand out the bearer tokens. */
 	@Bean
 	GroupedOpenApi authApi() {
 		return group("auth", "Auth API",
 				"Login endpoints (public, no token needed). A successful login returns a short-lived bearer token. "
-						+ "Platform tokens open the Admin API; tenant tokens are issued but nothing consumes them yet.",
+						+ "Platform tokens open the Admin API; tenant tokens open the Tenant API (the tenant portal).",
 				new String[] { "/api/v1/auth/**" }, Map.of());
 	}
 
@@ -184,6 +212,8 @@ class OpenApiConfig {
 					+ "request has a well-formed `Origin`.",
 			"admin", "Limits are per platform user: 600 requests per minute once the token is accepted. Requests without a valid "
 					+ "token only count against the IP address allowance.",
+			"tenant", "Limits are per tenant user: 600 requests per minute once the token is accepted. Requests without a valid "
+					+ "token only count against the IP address allowance.",
 			"auth", "Limits are per IP address: 20 per minute across both login endpoints. A limited request is answered 429 "
 					+ "and never reaches the credentials check. "
 					+ "Repeated failed logins for one account from one IP address get that address temporarily blocked for that "
@@ -197,7 +227,7 @@ class OpenApiConfig {
 			Map<String, SecurityScheme> schemes) {
 		String documented = description + "\n\n" + RATE_LIMITS + " " + RATE_LIMIT_DETAILS.getOrDefault(name, "");
 		return GroupedOpenApi.builder().group(name).displayName(displayName).pathsToMatch(paths)
-				.addOperationCustomizer(new RequiredPermissionCustomizer())
+				.addOperationCustomizer(new RequiredPermissionCustomizer(name))
 				.addOpenApiCustomizer(info(documented))
 				.addOpenApiCustomizer(security(schemes))
 				.addOpenApiCustomizer(new ProblemResponsesCustomizer(name)).build();

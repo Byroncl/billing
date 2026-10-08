@@ -45,9 +45,15 @@ bash "$E2E_DIR/scenario11-refunds.sh" || rc4=$?
 rc5=0
 bash "$E2E_DIR/scenario12-roles-permissions.sh" || rc5=$?
 
-if [[ $rc1 == 0 && $rc2 == 0 && $rc3 == 0 && $rc4 == 0 && $rc5 == 0 ]]; then
-  echo "E2E: all 12 scenarios passed"
+# Scenario 13 (bash and curl, T40c: the tenant portal) runs after scenario 12. It needs the platform login (bounded retry on 429), the
+# tenant login and the fake Payphone, creates its own tenants, users and role with unique names, and deactivates the users and
+# deletes the role at the end, so it can run again on a used stack. It always runs; any FAIL makes the exit code non-zero.
+rc6=0
+bash "$E2E_DIR/scenario13-tenant-portal.sh" || rc6=$?
+
+if [[ $rc1 == 0 && $rc2 == 0 && $rc3 == 0 && $rc4 == 0 && $rc5 == 0 && $rc6 == 0 ]]; then
+  echo "E2E: all 13 scenarios passed"
   exit 0
 fi
-echo "E2E: FAILED (phase 1 exit code $rc1, phase 2 exit code $rc2, scenario 10 exit code $rc3, scenario 11 exit code $rc4, scenario 12 exit code $rc5)"
+echo "E2E: FAILED (phase 1 exit code $rc1, phase 2 exit code $rc2, scenario 10 exit code $rc3, scenario 11 exit code $rc4, scenario 12 exit code $rc5, scenario 13 exit code $rc6)"
 exit 1
