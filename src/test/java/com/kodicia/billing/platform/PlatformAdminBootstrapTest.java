@@ -5,6 +5,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.kodicia.billing.platform.domain.PlatformUser;
 import com.kodicia.billing.platform.repository.PlatformUserRepository;
+import com.kodicia.billing.roles.domain.PermissionCatalog;
+import com.kodicia.billing.roles.domain.Role;
+import com.kodicia.billing.roles.domain.SystemRoles;
+import com.kodicia.billing.roles.service.EffectivePermissionService;
+import com.kodicia.billing.roles.service.RoleAssignmentService;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -16,6 +21,7 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -36,6 +42,15 @@ class PlatformAdminBootstrapTest {
 	PasswordEncoder encoder;
 	@Autowired
 	JdbcTemplate jdbc;
+	// T40a: the bootstrap now also assigns SUPER_ADMIN, so it needs the assignment service and a transaction manager
+	@Autowired
+	RoleAssignmentService roleAssignments;
+	@Autowired
+	EffectivePermissionService effectivePermissions;
+	@Autowired
+	PermissionCatalog catalog;
+	@Autowired
+	PlatformTransactionManager transactionManager;
 
 	@BeforeEach
 	void emptyTable() {
@@ -43,7 +58,7 @@ class PlatformAdminBootstrapTest {
 	}
 
 	private PlatformAdminBootstrap bootstrap(String email, String password) {
-		return new PlatformAdminBootstrap(repository, encoder, email, password);
+		return new PlatformAdminBootstrap(repository, encoder, roleAssignments, transactionManager, email, password);
 	}
 
 	private void run(PlatformAdminBootstrap bootstrap) throws Exception {
@@ -63,6 +78,28 @@ class PlatformAdminBootstrapTest {
 		assertThat(admin.getPasswordHash()).startsWith("$2").isNotEqualTo(PASSWORD);
 		assertThat(encoder.matches(PASSWORD, admin.getPasswordHash())).isTrue();
 		assertThat(output.getAll()).doesNotContain(PASSWORD).doesNotContain(admin.getPasswordHash());
+	}
+
+	@Test
+	void assignsSuperAdminToTheAdminItCreatesAndOnlyThatRole() throws Exception {
+		run(bootstrap(EMAIL, PASSWORD));
+
+		PlatformUser admin = repository.findAll().get(0);
+		assertThat(roleAssignments.rolesOfPlatformUser(admin.getId())).extracting(Role::publicId)
+				.containsExactly(SystemRoles.PLATFORM_SUPER_ADMIN);
+		// the startup sync ran before: SUPER_ADMIN already carries every platform permission of the code
+		assertThat(effectivePermissions.effectivePermissionsOfPlatformUser(admin.getId())).isEqualTo(
+				catalog.codesGrantedTo(catalog.systemRoles().stream()
+						.filter(r -> r.publicId().equals(SystemRoles.PLATFORM_SUPER_ADMIN)).findFirst().orElseThrow()));
+		assertThat(jdbc.queryForObject("select count(*) from platform_user_roles", Long.class)).isOne();
+	}
+
+	@Test
+	void doesNotAssignAnyRoleWhenNoAdminIsCreated() throws Exception {
+		run(bootstrap("", ""));
+
+		assertThat(repository.count()).isZero();
+		assertThat(jdbc.queryForObject("select count(*) from platform_user_roles", Long.class)).isZero();
 	}
 
 	@Test
