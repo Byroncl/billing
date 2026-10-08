@@ -130,7 +130,7 @@ public abstract class RolesBackfillV27Test {
 			assertThat(jdbc.queryForList("select version from flyway_schema_history where version is not null "
 					+ "order by installed_rank", String.class).stream().toList())
 					.containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
-							"17", "18", "19", "20", "21", "22", "23", "26", "27");
+							"17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27");
 			// a user created after the migration gets no role from the migration (an open point of T40b/T40c)
 			insertPlatformUser(jdbc, "late@k.com", true, false);
 			assertThat(jdbc.queryForObject("select count(*) from platform_user_roles", Integer.class)).isZero();
