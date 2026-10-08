@@ -28,6 +28,7 @@ public final class KodiciaMetrics {
 	public static final String IDEMPOTENCY_REPLAYS = "kodicia.idempotency.replays";
 	public static final String ADMIN_ACTIONS = "kodicia.admin.actions";
 	public static final String WEBHOOK_REDELIVERIES = "kodicia.webhook.redeliveries";
+	public static final String REFUNDS = "kodicia.refunds";
 
 	private static final double[] PROVIDER_BUCKETS_SECONDS = { 0.1, 0.25, 0.5, 1, 2.5, 5, 10 };
 
@@ -57,6 +58,11 @@ public final class KodiciaMetrics {
 	/** One webhook redelivery that was accepted (asked for by a merchant key or by staff). No labels: nothing identifies a caller. */
 	public static void webhookRedelivery() {
 		Metrics.counter(WEBHOOK_REDELIVERIES).increment();
+	}
+
+	/** One refund settled (T35a): {@code status} is {@code completed} or {@code failed}, nothing else. No tenant, no refund id. */
+	public static void refundSettled(String status) {
+		Metrics.counter(REFUNDS, "status", status).increment();
 	}
 
 	/** One checkout-session creation answered from a stored Idempotency-Key. */

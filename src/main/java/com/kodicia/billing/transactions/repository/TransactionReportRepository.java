@@ -19,12 +19,17 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class TransactionReportRepository {
 
-	/** Count and USD sum of one status. */
-	public record StatusRow(TransactionStatus status, long count, BigDecimal amount) {
+	/** Count and USD sum of one status; {@code refunded} is the part of it that was refunded (COMPLETED refunds of those transactions). */
+	public record StatusRow(TransactionStatus status, long count, BigDecimal amount, BigDecimal refunded) {
+
+		public StatusRow(TransactionStatus status, long count, BigDecimal amount) {
+			this(status, count, amount, new BigDecimal("0.00"));
+		}
 	}
 
 	/** Count and USD sum of one status on one gateway of the tenant. */
-	public record GatewayStatusRow(String gatewayCode, TransactionStatus status, long count, BigDecimal amount) {
+	public record GatewayStatusRow(String gatewayCode, TransactionStatus status, long count, BigDecimal amount,
+			BigDecimal refunded) {
 	}
 
 	/**
@@ -44,7 +49,7 @@ public class TransactionReportRepository {
 	 * {@code amountLimit} are null when that limit is not set); in-flight + APPROVED only, like the limits enforcer.
 	 */
 	public record LimitUsageRow(UUID tenantPublicId, String tenantName, Integer countLimit, BigDecimal amountLimit,
-			long usedCount, BigDecimal usedAmount) {
+			long usedCount, BigDecimal usedAmount, BigDecimal refundedAmount) {
 	}
 
 	private static final String STATUS_PREFIX = "com.kodicia.billing.transactions.domain.TransactionStatus.";
@@ -58,22 +63,22 @@ public class TransactionReportRepository {
 	private EntityManager em;
 
 	public List<StatusRow> totalsByStatus(Long tenantId, Instant from, Instant to) {
-		List<Object[]> rows = em.createQuery("select t.status, count(t), sum(t.amount) from Transaction t "
+		List<Object[]> rows = em.createQuery("select t.status, count(t), sum(t.amount), sum(t.refundedAmount) from Transaction t "
 				+ "where t.tenantId = :tenantId and t.createdAt >= :from and t.createdAt < :to group by t.status",
 				Object[].class).setParameter("tenantId", tenantId).setParameter("from", from).setParameter("to", to)
 				.getResultList();
-		return rows.stream().map(r -> new StatusRow((TransactionStatus) r[0], ((Number) r[1]).longValue(), money(r[2])))
+		return rows.stream().map(r -> new StatusRow((TransactionStatus) r[0], ((Number) r[1]).longValue(), money(r[2]), money(r[3])))
 				.toList();
 	}
 
 	public List<GatewayStatusRow> totalsByGatewayAndStatus(Long tenantId, Instant from, Instant to) {
-		List<Object[]> rows = em.createQuery("select g.code, t.status, count(t), sum(t.amount) from Transaction t "
+		List<Object[]> rows = em.createQuery("select g.code, t.status, count(t), sum(t.amount), sum(t.refundedAmount) from Transaction t "
 				+ "join TenantGateway tg on tg.id = t.tenantGatewayId join tg.gateway g "
 				+ "where t.tenantId = :tenantId and tg.tenantId = :tenantId and t.createdAt >= :from "
 				+ "and t.createdAt < :to group by g.code, t.status order by g.code", Object[].class)
 				.setParameter("tenantId", tenantId).setParameter("from", from).setParameter("to", to).getResultList();
 		return rows.stream().map(r -> new GatewayStatusRow((String) r[0], (TransactionStatus) r[1],
-				((Number) r[2]).longValue(), money(r[3]))).toList();
+				((Number) r[2]).longValue(), money(r[3]), money(r[4]))).toList();
 	}
 
 	/**
@@ -101,20 +106,20 @@ public class TransactionReportRepository {
 	// PostgreSQL parameter typing, so "with tenant" and "all tenants" are separate statements.
 
 	public List<StatusRow> totalsByStatusAllTenants(Instant from, Instant to) {
-		List<Object[]> rows = em.createQuery("select t.status, count(t), sum(t.amount) from Transaction t "
+		List<Object[]> rows = em.createQuery("select t.status, count(t), sum(t.amount), sum(t.refundedAmount) from Transaction t "
 				+ "where t.createdAt >= :from and t.createdAt < :to group by t.status", Object[].class)
 				.setParameter("from", from).setParameter("to", to).getResultList();
-		return rows.stream().map(r -> new StatusRow((TransactionStatus) r[0], ((Number) r[1]).longValue(), money(r[2])))
+		return rows.stream().map(r -> new StatusRow((TransactionStatus) r[0], ((Number) r[1]).longValue(), money(r[2]), money(r[3])))
 				.toList();
 	}
 
 	public List<GatewayStatusRow> totalsByGatewayAndStatusAllTenants(Instant from, Instant to) {
-		List<Object[]> rows = em.createQuery("select g.code, t.status, count(t), sum(t.amount) from Transaction t "
+		List<Object[]> rows = em.createQuery("select g.code, t.status, count(t), sum(t.amount), sum(t.refundedAmount) from Transaction t "
 				+ "join TenantGateway tg on tg.id = t.tenantGatewayId join tg.gateway g "
 				+ "where t.createdAt >= :from and t.createdAt < :to group by g.code, t.status order by g.code",
 				Object[].class).setParameter("from", from).setParameter("to", to).getResultList();
 		return rows.stream().map(r -> new GatewayStatusRow((String) r[0], (TransactionStatus) r[1],
-				((Number) r[2]).longValue(), money(r[3]))).toList();
+				((Number) r[2]).longValue(), money(r[3]), money(r[4]))).toList();
 	}
 
 	/** Same day bucketing as {@link #dailyTotals}, across all tenants. */
@@ -140,13 +145,13 @@ public class TransactionReportRepository {
 		List<Object[]> rows = em.createQuery("select tn.publicId, tn.name, tn.slug, "
 				+ statusColumns("t.status in (" + IN_FLIGHT + ")") + ", " + statusColumns(is(TransactionStatus.APPROVED)) + ", "
 				+ statusColumns(is(TransactionStatus.DECLINED)) + ", " + statusColumns(is(TransactionStatus.FAILED)) + ", "
-				+ statusColumns(is(TransactionStatus.CANCELED)) + ", " + statusColumns(is(TransactionStatus.EXPIRED))
+				+ statusColumns(is(TransactionStatus.CANCELED)) + ", " + statusColumns(is(TransactionStatus.EXPIRED)) + ", sum(t.refundedAmount)"
 				+ " from Transaction t join Tenant tn on tn.id = t.tenantId "
 				+ "where t.createdAt >= :from and t.createdAt < :to group by tn.id, tn.publicId, tn.name, tn.slug "
 				+ "order by " + approvedAmount + " desc, tn.name asc, tn.id asc", Object[].class)
 				.setParameter("from", from).setParameter("to", to).setMaxResults(limit).getResultList();
 		return rows.stream().map(r -> new TenantRankRow((UUID) r[0], (String) r[1], (String) r[2], status(TransactionStatus.PENDING, r[3], r[4]),
-				status(TransactionStatus.APPROVED, r[5], r[6]), status(TransactionStatus.DECLINED, r[7], r[8]),
+				status(TransactionStatus.APPROVED, r[5], r[6], r[15]), status(TransactionStatus.DECLINED, r[7], r[8]),
 				status(TransactionStatus.FAILED, r[9], r[10]), status(TransactionStatus.CANCELED, r[11], r[12]),
 				status(TransactionStatus.EXPIRED, r[13], r[14]))).toList();
 	}
@@ -170,9 +175,14 @@ public class TransactionReportRepository {
 		return new StatusRow(status, ((Number) count).longValue(), money(amount));
 	}
 
+	/** Like the above with the refunded part (only the approved bucket can have one). */
+	private static StatusRow status(TransactionStatus status, Object count, Object amount, Object refunded) {
+		return new StatusRow(status, ((Number) count).longValue(), money(amount), money(refunded));
+	}
+
 	/**
 	 * Tenants with a monthly count or amount limit whose usage in {@code [from, to)} (in-flight + APPROVED, exactly the
-	 * limits enforcer's rule) is at least {@code threshold} percent. The percentage the API shows is
+	 * limits enforcer's rule: the amount is NET of refunds) is at least {@code threshold} percent. The percentage the API shows is
 	 * {@code used * 100 / limit} rounded HALF_UP to 2 decimals, so {@code rounded >= threshold} is exactly
 	 * {@code used * 100 * 200 >= (threshold * 200 - 1) * limit}; that integer form is evaluated in HAVING, so only
 	 * alerting tenants leave the database (one light row each, no entities). The bound is inlined as a {@code long}
@@ -183,16 +193,16 @@ public class TransactionReportRepository {
 		String count = "l.monthlyTransactionCountLimit";
 		String amount = "l.monthlyTransactionAmountLimit";
 		List<Object[]> rows = em.createQuery("select tn.publicId, tn.name, " + count + ", " + amount
-				+ ", count(t), sum(t.amount) from TenantLimits l join Tenant tn on tn.id = l.tenantId "
+				+ ", count(t), sum(t.amount - t.refundedAmount), sum(t.refundedAmount) from TenantLimits l join Tenant tn on tn.id = l.tenantId "
 				+ "left join Transaction t on t.tenantId = l.tenantId and t.status in (" + COUNTED_FOR_LIMITS
 				+ ") and t.createdAt >= :from and t.createdAt < :to "
 				+ "where " + count + " is not null or " + amount + " is not null "
 				+ "group by tn.id, tn.publicId, tn.name, " + count + ", " + amount + " "
 				+ "having (" + count + " is not null and count(t) * 20000 >= " + bound + " * " + count + ") "
-				+ "or (" + amount + " is not null and coalesce(sum(t.amount), 0) * 20000 >= " + bound + " * " + amount
+				+ "or (" + amount + " is not null and coalesce(sum(t.amount - t.refundedAmount), 0) * 20000 >= " + bound + " * " + amount
 				+ ")", Object[].class).setParameter("from", from).setParameter("to", to).getResultList();
 		return rows.stream().map(r -> new LimitUsageRow((UUID) r[0], (String) r[1], (Integer) r[2], (BigDecimal) r[3],
-				((Number) r[4]).longValue(), money(r[5]))).toList();
+				((Number) r[4]).longValue(), money(r[5]), money(r[6]))).toList();
 	}
 
 	/** In-flight transactions (any in-flight status) created strictly before {@code cutoff}, whatever the tenant or month. */

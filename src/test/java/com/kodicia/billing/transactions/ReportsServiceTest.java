@@ -340,7 +340,7 @@ public class ReportsServiceTest extends ReportsTestSupport {
 		em.clear();
 		stats.clear();
 		service().limitsUsage(tenantId);
-		// limits row + one count + one sum: constant, independent of the number of transactions.
+		// limits row + ONE usage statement (count, net amount and refunded amount together): constant, independent of the number of transactions.
 		assertThat(stats.getPrepareStatementCount()).as("limits-usage").isLessThanOrEqualTo(3);
 	}
 }

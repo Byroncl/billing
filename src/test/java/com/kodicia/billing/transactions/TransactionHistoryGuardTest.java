@@ -84,7 +84,7 @@ class TransactionHistoryGuardTest {
 			}
 		}
 		assertThat(mutators).as("public non-getter methods of Transaction")
-				.containsExactlyInAnyOrder("transitionTo", "assignGatewayClientRef", "recordLink");
+				.containsExactlyInAnyOrder("transitionTo", "assignGatewayClientRef", "recordLink", "addRefunded");
 	}
 
 	// ---------------- the choke point ----------------
@@ -126,8 +126,9 @@ class TransactionHistoryGuardTest {
 		for (Path file : sources()) {
 			String relative = MAIN.relativize(file).toString().replace('\\', '/');
 			boolean inScope = relative.contains("/transactions/") || relative.contains("/reports/");
+			// A refund has its own small status (REQUESTED..FAILED), like a checkout session: it is not a transaction status.
 			if (!inScope || relative.contains("/repository/") || relative.equals(TRANSACTION)
-					|| relative.contains("CheckoutSession")) {
+					|| relative.contains("CheckoutSession") || relative.endsWith("/domain/Refund.java")) {
 				continue;
 			}
 			if (assignment.matcher(stripComments(Files.readString(file))).find()) {

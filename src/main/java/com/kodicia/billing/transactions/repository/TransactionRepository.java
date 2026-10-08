@@ -78,8 +78,22 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long>,
 	List<Long> findPendingWithoutJob(@Param("statuses") Collection<TransactionStatus> statuses, @Param("cutoff") Instant cutoff,
 			@Param("jobType") String jobType, Pageable pageable);
 
-	@Query("select coalesce(sum(t.amount), 0) from Transaction t where t.tenantId = :tenantId "
+	/**
+	 * The amount the limits count in a window: NET of refunds (each transaction counts its amount minus what COMPLETED refunds gave
+	 * back), by the month of the ORIGINAL transaction. The count of transactions is not reduced by refunds.
+	 */
+	@Query("select coalesce(sum(t.amount - t.refundedAmount), 0) from Transaction t where t.tenantId = :tenantId "
 			+ "and t.status in :statuses and t.createdAt >= :from and t.createdAt < :to")
 	BigDecimal sumInWindow(@Param("tenantId") Long tenantId, @Param("statuses") Collection<TransactionStatus> statuses,
+			@Param("from") Instant from, @Param("to") Instant to);
+
+	/**
+	 * The three figures of a window in ONE statement: the count of transactions, their NET amount (amount minus refunded) and
+	 * the refunded part (what COMPLETED refunds gave back), all by the month of the ORIGINAL transaction. A single row.
+	 */
+	@Query("select count(t), coalesce(sum(t.amount - t.refundedAmount), 0), coalesce(sum(t.refundedAmount), 0) "
+			+ "from Transaction t where t.tenantId = :tenantId and t.status in :statuses and t.createdAt >= :from "
+			+ "and t.createdAt < :to")
+	List<Object[]> usageInWindow(@Param("tenantId") Long tenantId, @Param("statuses") Collection<TransactionStatus> statuses,
 			@Param("from") Instant from, @Param("to") Instant to);
 }

@@ -13,7 +13,7 @@ import java.util.UUID;
 		+ "exposed; `lastError` is a fixed reason text.")
 public record OutboxJobResponse(
 		@Schema(description = "Public id of the job (use it in the retry and cancel calls).", example = "5d1c2f0e-8a47-4b54-bd2f-0a9e5f3c7a11") UUID publicId,
-		@Schema(description = "Job type: CHARGE, VERIFY, INITIATE_LINK or WEBHOOK.", example = "WEBHOOK") String type,
+		@Schema(description = "Job type: CHARGE, VERIFY, INITIATE_LINK, WEBHOOK, REFUND (a refund sent to the gateway) or REFUND_WEBHOOK (the refund.completed or refund.failed webhook).", example = "WEBHOOK") String type,
 		@Schema(description = "PENDING (waiting for its next attempt), PROCESSING (claimed by a worker), DONE, SKIPPED (not "
 				+ "processed or canceled) or DEAD (attempts ran out).", example = "DEAD") OutboxStatus status,
 		@Schema(description = "Failed attempts so far.", example = "8") int attempts,

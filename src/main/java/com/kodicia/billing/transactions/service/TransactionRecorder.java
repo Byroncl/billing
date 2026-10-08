@@ -57,6 +57,21 @@ public class TransactionRecorder {
 	}
 
 	/**
+	 * Records a refund event ({@link EventType#REFUND_REQUESTED}, {@link EventType#REFUND_COMPLETED} or
+	 * {@link EventType#REFUND_FAILED}): STATUS-NEUTRAL like {@link #recordNotified}. The transaction, its status, its version and its
+	 * webhooks are untouched; only the history row is written, in the caller's database transaction, with the status the transaction
+	 * has as both its from and its to status. The refund's own webhook is the refund settlement's concern, not the recorder's.
+	 *
+	 * @param reason the fixed reason code of the refund (the requester's reason, the confirmation or the failure code)
+	 * @throws IllegalArgumentException when {@code type} is not a refund event
+	 */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public void recordRefund(Transaction transaction, EventType type, ReasonCode reason, Source source) {
+		events.save(TransactionEvent.refund(transaction.getId(), transaction.getStatus(), type, reason, source,
+				clock.instant()));
+	}
+
+	/**
 	 * Moves the transaction to the status {@code type} leads to, when the transition table allows it, and writes the event
 	 * (and the webhook job when the new status is final) in the caller's database transaction.
 	 *

@@ -52,6 +52,14 @@ public class Transaction {
 	@Column(nullable = false, updatable = false, precision = 12, scale = 2)
 	private BigDecimal amount;
 
+	/**
+	 * The sum of the COMPLETED refunds (T35a), never above {@link #amount} (a CHECK as well). Changed only by {@link #addRefunded},
+	 * which the refund settlement calls under the transaction's row lock, in the same database transaction as the refund's own
+	 * completion. The status is never affected by a refund.
+	 */
+	@Column(name = "refunded_amount", nullable = false, precision = 12, scale = 2)
+	private BigDecimal refundedAmount;
+
 	@Column(length = 255, updatable = false)
 	private String description;
 
@@ -117,6 +125,7 @@ public class Transaction {
 		t.description = description;
 		t.metadata = metadata;
 		t.status = TransactionStatus.PENDING;
+		t.refundedAmount = BigDecimal.ZERO.setScale(2);
 		t.createdAt = now;
 		t.updatedAt = now;
 		return t;
@@ -155,6 +164,25 @@ public class Transaction {
 		}
 		this.updatedAt = now;
 		return Optional.of(TransactionEvent.record(id, from, type, reason, source, providerStatus, now));
+	}
+
+	/**
+	 * Counts a COMPLETED refund of {@code refund} in {@link #refundedAmount}. Not a status change: the status stays APPROVED. The
+	 * caller (the refund settlement) holds the transaction's row lock, so two refunds can never both pass the ceiling.
+	 *
+	 * @throws IllegalStateException when the transaction is not APPROVED, the amount is not positive or has more than 2
+	 *         decimals, or the total would exceed the transaction's amount
+	 */
+	public void addRefunded(BigDecimal refund, Instant now) {
+		if (status != TransactionStatus.APPROVED || refund == null || refund.signum() <= 0 || refund.scale() > 2) {
+			throw new IllegalStateException("A refund cannot be counted on this transaction");
+		}
+		BigDecimal total = refundedAmount.add(refund).setScale(2);
+		if (total.compareTo(amount) > 0) {
+			throw new IllegalStateException("The refunds would exceed the transaction amount");
+		}
+		this.refundedAmount = total;
+		this.updatedAt = now;
 	}
 
 	/** Assigns the short gateway reference; only before the first save and only once. */
@@ -218,6 +246,11 @@ public class Transaction {
 
 	public BigDecimal getAmount() {
 		return amount;
+	}
+
+	/** The sum of the COMPLETED refunds, at scale 2. */
+	public BigDecimal getRefundedAmount() {
+		return refundedAmount;
 	}
 
 	public String getDescription() {

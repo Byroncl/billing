@@ -12,5 +12,6 @@ import java.util.UUID;
  */
 public record AdminTransactionRow(Long internalId, UUID publicId, UUID checkoutSessionPublicId, UUID tenantPublicId,
 		String tenantName, String tenantSlug, String externalId, BigDecimal amount, String description, String gatewayCode,
-		TransactionStatus status, String gatewayReference, boolean hasPaymentLink, Instant createdAt, Instant updatedAt) {
+		TransactionStatus status, String gatewayReference, boolean hasPaymentLink, Instant createdAt, Instant updatedAt,
+		BigDecimal refundedAmount) {
 }

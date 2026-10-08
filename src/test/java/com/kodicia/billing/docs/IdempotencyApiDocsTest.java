@@ -89,7 +89,10 @@ class IdempotencyApiDocsTest {
 	void otherOperationsDoNotGetTheHeader() throws Exception {
 		JsonNode paths = merchant().get("paths");
 		paths.propertyNames().forEach(path -> paths.get(path).propertyNames().forEach(method -> {
-			if (!(path.equals("/api/v1/merchant/checkout-sessions") && method.equals("post"))) {
+			// The refund request (T35a) takes the same optional header, with the same per-API-key rules.
+			boolean takesTheHeader = (path.equals("/api/v1/merchant/checkout-sessions") || path.equals("/api/v1/merchant/transactions/{publicId}/refunds"))
+					&& method.equals("post");
+			if (!takesTheHeader) {
 				assertThat(idempotencyParameter(paths.get(path).get(method))).as(method + " " + path).isNull();
 			}
 		}));

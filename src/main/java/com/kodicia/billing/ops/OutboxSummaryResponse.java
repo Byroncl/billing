@@ -12,7 +12,7 @@ import java.util.Map;
 public record OutboxSummaryResponse(
 		@Schema(description = "When the summary was computed (ISO-8601, UTC).", example = "2026-02-10T15:00:00Z") Instant generatedAt,
 		@Schema(description = "Jobs that are DEAD across all types: the ones that need a decision (retry or cancel).", example = "3") long deadCount,
-		@Schema(description = "One entry per job type (the four known types always appear, with zeros).") List<TypeSummary> types) {
+		@Schema(description = "One entry per job type (the six known types always appear, with zeros).") List<TypeSummary> types) {
 
 	@Schema(description = "Jobs of one type.")
 	public record TypeSummary(

@@ -95,6 +95,41 @@ public class PayphoneApi {
 		return new SaleLookup(status, parseSale(response.body()));
 	}
 
+	/**
+	 * Reverses a sale by the client transaction id we sent (our short ref): {@code POST /api/Reverse/Client} with the body
+	 * {@code {"clientId": ref}}, authorized with the tenant's own token (it must be the token that created the sale). UNVERIFIED
+	 * against the real service: this follows only what the public documentation says (success is the boolean {@code true}, failures
+	 * are {@code {message, errorCode}}, the reversal is only possible the same day until 20:00 Ecuador time).
+	 *
+	 * @return true when Payphone reversed the sale; false when it refused for good: an HTTP 4xx (invalid reference, credentials
+	 *         rejected, window closed), a {@code false} answer or a body carrying an {@code errorCode}. Neither the message nor any
+	 *         other text of the answer is read into the result, logged or stored.
+	 * @throws PayphoneException when the outcome is unknown or temporary: HTTP 429, 408 or 5xx, a timeout or connection failure, an
+	 *         unreadable or unexpected answer. The caller retries.
+	 */
+	public boolean reverseByClientRef(String token, String clientRef) {
+		String json = MAPPER.writeValueAsString(Map.of("clientId", clientRef));
+		HttpRequest http = HttpRequest.newBuilder(URI.create(baseUrl + "/api/Reverse/Client")).timeout(REQUEST_TIMEOUT)
+				.header("Authorization", "Bearer " + token).header("Content-Type", "application/json")
+				.header("Accept", "application/json").POST(HttpRequest.BodyPublishers.ofString(json)).build();
+		HttpResponse<String> response = send(http, "reverse");
+		int status = response.statusCode();
+		if (status == 429 || status == 408 || status / 100 == 5) {
+			throw failure("reversal", status);
+		}
+		if (status / 100 == 4) {
+			if (status == 401 || status == 403) {
+				log.warn("Payphone rejected the credentials (HTTP {}) on a reversal: check the tenant's Payphone gateway configuration",
+						status);
+			}
+			return false;
+		}
+		if (status / 100 != 2) {
+			throw failure("reversal", status);
+		}
+		return parseReversal(response.body());
+	}
+
 	public Optional<SaleStatus> findByClientRef(String token, String clientRef) {
 		return Optional.ofNullable(lookupByClientRef(token, clientRef).sale());
 	}
@@ -133,6 +168,27 @@ public class PayphoneApi {
 		// HTTP 429 is Payphone's rate limit (the docs name no other signal and no message): flagged, with the same fixed text as
 		// any other status; the shared code treats it as transient and logs it once per window without any provider text.
 		return new PayphoneException("Payphone answered the " + what + " with HTTP " + status, false, status == 429);
+	}
+
+	/** The answer of a 2xx reversal: the boolean true (done) or false (refused), or an object with an errorCode (refused). */
+	private static boolean parseReversal(String body) {
+		if (body == null || body.isBlank()) {
+			throw new PayphoneException("Payphone answered the reversal without a body");
+		}
+		JsonNode root;
+		try {
+			root = MAPPER.readTree(body);
+		}
+		catch (RuntimeException e) {
+			throw new PayphoneException("Payphone answered the reversal with an unreadable body");
+		}
+		if (root != null && root.isBoolean()) {
+			return root.asBoolean();
+		}
+		if (root != null && root.isObject() && field(root, "errorCode") != null) {
+			return false;
+		}
+		throw new PayphoneException("Payphone answered the reversal with an unexpected body");
 	}
 
 	private static SaleStatus parseSale(String body) {

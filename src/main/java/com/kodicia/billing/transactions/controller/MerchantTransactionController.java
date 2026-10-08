@@ -13,6 +13,7 @@ import com.kodicia.billing.transactions.dto.TransactionEventResponse;
 import com.kodicia.billing.transactions.dto.TransactionEventsResponse;
 import com.kodicia.billing.transactions.dto.TransactionPageRequests;
 import com.kodicia.billing.transactions.dto.TransactionResponse;
+import com.kodicia.billing.transactions.service.RefundQueries;
 import com.kodicia.billing.transactions.usecase.GetTransaction;
 import com.kodicia.billing.transactions.usecase.GetTransactionEvents;
 import com.kodicia.billing.transactions.usecase.ListTransactions;
@@ -33,9 +34,11 @@ public class MerchantTransactionController {
 	private final GetTransaction getTransaction;
 	private final ListTransactions listTransactions;
 	private final GetTransactionEvents getTransactionEvents;
+	private final RefundQueries refundQueries;
 
 	public MerchantTransactionController(GetTransaction getTransaction, ListTransactions listTransactions,
-			GetTransactionEvents getTransactionEvents) {
+			GetTransactionEvents getTransactionEvents, RefundQueries refundQueries) {
+		this.refundQueries = refundQueries;
 		this.getTransactionEvents = getTransactionEvents;
 		this.getTransaction = getTransaction;
 		this.listTransactions = listTransactions;
@@ -45,7 +48,8 @@ public class MerchantTransactionController {
 	@Operation(summary = "Get a transaction")
 	public TransactionResponse get(@PathVariable UUID publicId) {
 		Long tenantId = MerchantContext.requireScope(ApiKeyScope.TRANSACTIONS_READ).tenantId();
-		return TransactionResponse.from(getTransaction.execute(tenantId, publicId));
+		var detail = getTransaction.execute(tenantId, publicId);
+		return TransactionResponse.from(detail, refundQueries.figures(detail.transaction()));
 	}
 
 	@GetMapping("/{publicId}/events")
@@ -53,8 +57,9 @@ public class MerchantTransactionController {
 			+ "Every status change of the transaction, oldest first (ordered by `occurredAt`, then by the order they were "
 			+ "recorded), each with `fromStatus` (null for the creation), `toStatus`, `eventType`, `reasonCode` (why, when there "
 			+ "is a fixed reason), `source` (what recorded it), `providerStatus` (the provider's own short code, when given) and "
-			+ "`occurredAt`. Only fixed codes: never links, secrets or provider free text. A transaction has at most four events, "
-			+ "so the answer is not paginated. Another tenant's transaction is a 404.")
+			+ "`occurredAt`. Only fixed codes: never links, secrets or provider free text. The refund events (`REFUND_REQUESTED`, `REFUND_COMPLETED`, "
+			+ "`REFUND_FAILED`) appear in the timeline too, with the transaction status unchanged (`fromStatus` equals `toStatus`), "
+			+ "so a transaction can have more than four events; the answer is not paginated. Another tenant's transaction is a 404.")
 	public TransactionEventsResponse events(
 			@Parameter(description = "Public id of the transaction.") @PathVariable UUID publicId) {
 		Long tenantId = MerchantContext.requireScope(ApiKeyScope.TRANSACTIONS_READ).tenantId();
@@ -79,6 +84,8 @@ public class MerchantTransactionController {
 		var result = listTransactions.execute(tenantId,
 				new TransactionFilter(status, externalId, gatewayCode, createdFrom, createdTo),
 				TransactionPageRequests.of(page, size, sort));
-		return PageResponse.from(result, result.getContent().stream().map(TransactionResponse::from).toList());
+		var figures = refundQueries.figures(result.getContent().stream().map(d -> d.transaction()).toList());
+		return PageResponse.from(result, result.getContent().stream()
+				.map(d -> TransactionResponse.from(d, figures.get(d.transaction().getId()))).toList());
 	}
 }

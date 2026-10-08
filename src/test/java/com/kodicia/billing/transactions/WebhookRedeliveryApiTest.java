@@ -261,7 +261,7 @@ public class WebhookRedeliveryApiTest extends ViewsTestSupport {
 
 	@Test
 	void everyScopeThatExistedBeforeTheCatalogGrewCannotRedeliver() throws Exception {
-		ApiKeyScope[] old = java.util.Arrays.stream(ApiKeyScope.values()).filter(s -> s != ApiKeyScope.WEBHOOKS_WRITE)
+		ApiKeyScope[] old = java.util.Arrays.stream(ApiKeyScope.values()).filter(s -> s != ApiKeyScope.WEBHOOKS_WRITE && s != ApiKeyScope.REFUNDS_WRITE && s != ApiKeyScope.REFUNDS_READ)
 				.toArray(ApiKeyScope[]::new);
 		assertThat(old).hasSize(8);
 		Merchant m = merchant(old);

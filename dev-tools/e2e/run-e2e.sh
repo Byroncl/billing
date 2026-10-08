@@ -34,15 +34,20 @@ node "$E2E_DIR/driver.mjs" --phase 2 || rc2=$?
 rc3=0
 bash "$E2E_DIR/scenario10-support-tools.sh" || rc3=$?
 
-# Scenario 12 (bash and curl, T40b2: roles and permissions) runs after the others (number 11 is reserved for the refunds
-# scenario of another line of work). It logs in with a bounded retry on 429, creates its own users and roles with unique names,
-# and deactivates them at the end, so it can run again on a used stack. It always runs; any FAIL makes the exit code non-zero.
+# Scenario 11 (bash and curl, T35a: refunds) runs after scenario 10 with the same needs (platform login, one or two keys). It always
+# runs too; an e2e run after 19:55 Ecuador time can only check the closed-window refusal (the scenario says so).
 rc4=0
-bash "$(dirname "$0")/scenario12-roles-permissions.sh" || rc4=$?
+bash "$E2E_DIR/scenario11-refunds.sh" || rc4=$?
 
-if [[ $rc1 == 0 && $rc2 == 0 && $rc3 == 0 && $rc4 == 0 ]]; then
-  echo "E2E: all scenarios passed (1 to 10 and 12)"
+# Scenario 12 (bash and curl, T40b2: roles and permissions) runs last. It logs in with a bounded retry on 429, creates its own
+# users and roles with unique names, and deactivates them at the end, so it can run again on a used stack. It always runs; any
+# FAIL makes the exit code non-zero.
+rc5=0
+bash "$E2E_DIR/scenario12-roles-permissions.sh" || rc5=$?
+
+if [[ $rc1 == 0 && $rc2 == 0 && $rc3 == 0 && $rc4 == 0 && $rc5 == 0 ]]; then
+  echo "E2E: all 12 scenarios passed"
   exit 0
 fi
-echo "E2E: FAILED (phase 1 exit code $rc1, phase 2 exit code $rc2, scenario 10 exit code $rc3, scenario 12 exit code $rc4)"
+echo "E2E: FAILED (phase 1 exit code $rc1, phase 2 exit code $rc2, scenario 10 exit code $rc3, scenario 11 exit code $rc4, scenario 12 exit code $rc5)"
 exit 1

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Scenario 12 (T40b2) EXTRA: roles and permissions against the REAL application. Pure bash + curl (no node, no jq): JSON is
 # read with bash regular expressions, enough for the flat answers of these endpoints. Prints PASS/FAIL like driver.mjs, never a
-# token, password or key, and exits non-zero on the first failure. (Scenario 11 is reserved for another line of work.)
+# token, password or key, and exits non-zero on the first failure.
 #
 # What it proves, end to end:
 #  (a) a SUPPORT platform user, created through the admin API with `roleIds`, logs in, gets 200 on an ops:read endpoint and 403

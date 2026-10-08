@@ -20,6 +20,9 @@ import java.util.concurrent.Executors;
  *   <li>{@code POST /api/Links}: validates the documented body and answers 200 with the JSON string
  *       {@code "https://payp.page.link/e2e-<ref>"} (the real service answers a bare string; the backend accepts quoted or plain).</li>
  *   <li>{@code GET /api/Sale/client/{ref}}: 404 before the link exists, then statusCode 1 (pending), 3 (approved) or 2 (canceled).</li>
+ *   <li>{@code POST /api/Reverse/Client} (T35a): reverses an APPROVED sale once (the whole amount); answers the bare JSON {@code true}, or 400
+ *       {@code {message, errorCode}} for an unknown, unapproved or already reversed sale. UNVERIFIED against the real service; the
+ *       same-day window is not simulated.</li>
  * </ul>
  * Control API (no auth, published on loopback only by the compose file): {@code POST /fake/approve/{ref}},
  * {@code POST /fake/cancel/{ref}}, {@code POST /fake/pending/{ref}}, {@code POST /fake/reset}, {@code GET /fake/links}.
@@ -31,7 +34,7 @@ public final class FakePayphone {
 	private static final Map<String, Deque<Long>> CALLS = new LinkedHashMap<>();
 	private static int rate = 0;
 
-	private record Link(String ref, String storeId, long amount, long createdAt, int[] status) {
+	private record Link(String ref, String storeId, long amount, long createdAt, int[] status, boolean[] reversed) {
 	}
 
 	public static void main(String[] args) throws Exception {
@@ -70,6 +73,9 @@ public final class FakePayphone {
 		}
 		if (path.startsWith("/api/Sale/client/") && method.equals("GET")) {
 			return saleStatus(ex, path.substring("/api/Sale/client/".length()));
+		}
+		if (path.equals("/api/Reverse/Client") && method.equals("POST")) {
+			return reverseClient(ex);
 		}
 		if (path.equals("/fake/links") && method.equals("GET")) {
 			return listLinks(ex);
@@ -115,7 +121,8 @@ public final class FakePayphone {
 			boolean first = true;
 			for (Link l : LINKS.values()) {
 				sb.append(first ? "" : ",").append("{\"ref\":\"").append(l.ref()).append("\",\"storeId\":\"").append(l.storeId())
-						.append("\",\"amount\":").append(l.amount()).append(",\"statusCode\":").append(l.status()[0]).append('}');
+						.append("\",\"amount\":").append(l.amount())
+							.append(",\"statusCode\":").append(l.status()[0]).append(",\"reversed\":").append(l.reversed()[0]).append('}');
 				first = false;
 			}
 		}
@@ -189,7 +196,7 @@ public final class FakePayphone {
 			if (LINKS.containsKey(clientRef)) {
 				return error(ex, "Duplicate clientTransactionId", "400", List.of("clientTransactionId already used"));
 			}
-			LINKS.put(clientRef, new Link(clientRef, (String) body.get("storeId"), amount, System.currentTimeMillis(), new int[] { 1 }));
+			LINKS.put(clientRef, new Link(clientRef, (String) body.get("storeId"), amount, System.currentTimeMillis(), new int[] { 1 }, new boolean[] { false }));
 		}
 		return send(ex, 200, "\"https://payp.page.link/e2e-" + clientRef + "\"");
 	}
@@ -209,6 +216,37 @@ public final class FakePayphone {
 			sb.append(i == 0 ? "" : ",").append("{\"message\":").append(Json.quote(details.get(i))).append('}');
 		}
 		return send(ex, 400, sb.append("]}").toString());
+	}
+
+	/**
+	 * {@code POST /api/Reverse/Client}, body {@code {"clientId": ref}}: reverses the whole sale once. Success is the bare JSON boolean
+	 * {@code true}; an unknown sale, a sale that is not approved or one already reversed answers 400 {@code {message, errorCode}} like
+	 * the documented failures. The real service's same-day-until-20:00 window is NOT simulated (the e2e stack has no controllable
+	 * clock), and nothing here is verified against the real service.
+	 */
+	private static int reverseClient(HttpExchange ex) throws IOException {
+		Integer denied = guard(ex, "reverse");
+		if (denied != null) {
+			return denied;
+		}
+		Map<String, Object> body;
+		try {
+			body = Json.parseObject(new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+		}
+		catch (RuntimeException e) {
+			return error(ex, "The body is not valid JSON", "400", List.of("body"));
+		}
+		if (!(body.get("clientId") instanceof String ref) || ref.isBlank()) {
+			return error(ex, "clientId is required", "20", List.of("clientId"));
+		}
+		synchronized (LINKS) {
+			Link link = LINKS.get(ref);
+			if (link == null || link.status()[0] != 3 || link.reversed()[0]) {
+				return error(ex, "Invalid identifier or the sale cannot be reversed", "20", List.of("clientId"));
+			}
+			link.reversed()[0] = true;
+		}
+		return send(ex, 200, "true");
 	}
 
 	private static int saleStatus(HttpExchange ex, String ref) throws IOException {

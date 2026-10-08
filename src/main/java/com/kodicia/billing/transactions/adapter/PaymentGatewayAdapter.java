@@ -103,6 +103,21 @@ public interface PaymentGatewayAdapter {
 		return failure instanceof ProviderRateLimitedException;
 	}
 
+	/**
+	 * Reverses (refunds) an approved payment. Only ever called when the tenant gateway's EFFECTIVE capabilities include
+	 * {@code REVERSAL} (the central {@code CapabilityGuard}, checked when the refund is requested and again when its job runs), so
+	 * an adapter that declares REVERSAL in {@link #capabilities()} must override this. The shared code enforces the declared
+	 * parameters itself (partial amounts, same-day cutoff) BEFORE calling, so an adapter only talks to its provider. Called by the
+	 * outbox worker, never inside a database transaction, with the tenant's own credentials.
+	 *
+	 * <p>Return {@link ReversalResult#completed()} or {@link ReversalResult#rejected()} for an explicit, FINAL answer. Throwing means
+	 * "outcome unknown or temporary failure" (timeout, 5xx, rate limit): the refund job retries with backoff. The default is
+	 * {@link ReversalResult#notSupported()}.
+	 */
+	default ReversalResult reverse(ReversalRequest request) {
+		return ReversalResult.notSupported();
+	}
+
 	/** How long a link created by {@link #initiate} stays valid (LINK adapters only). */
 	default Duration linkTtl() {
 		return Duration.ofHours(1);

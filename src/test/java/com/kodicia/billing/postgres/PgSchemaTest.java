@@ -45,11 +45,9 @@ class PgSchemaTest extends PgIntegrationTest {
 	void allMigrationsAppliedOnAnEmptyDatabaseAndHibernateValidatesTheSchema() {
 		List<Map<String, Object>> history = jdbc.queryForList(
 				"select version, success from flyway_schema_history where version is not null order by installed_rank");
-		// V28 and V29 are reserved for the refunds work of another line of work: V30 (T40b2, the audit trail learns the role
-		// actions) is numbered above them on purpose, so the applied list is 1..27 and 30 until refunds lands (then 1..30).
-		assertThat(history).hasSize(28).allSatisfy(row -> assertThat(row.get("success")).isEqualTo(true));
+		assertThat(history).hasSize(30).allSatisfy(row -> assertThat(row.get("success")).isEqualTo(true));
 		assertThat(history).extracting(row -> row.get("version"))
-				.containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "30");
+				.containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30");
 		// The context only starts when ddl-auto=validate accepts every mapped entity against the migrated schema.
 		assertThat(environment.getProperty("spring.jpa.hibernate.ddl-auto")).isEqualTo("validate");
 		assertThat(jdbc.queryForObject("select version()", String.class)).contains("PostgreSQL 16");

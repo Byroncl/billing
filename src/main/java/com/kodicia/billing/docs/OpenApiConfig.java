@@ -120,7 +120,18 @@ class OpenApiConfig {
 						+ "customer cancellation from a bank rejection: their rejected payments are reported as `CANCELED`.\n\n"
 						+ "**Webhooks:** when a transaction reaches a final status your webhook receives exactly one signed event: "
 						+ "`transaction.approved`, `transaction.declined`, `transaction.canceled`, `transaction.expired` or "
-						+ "`transaction.failed`. In-flight statuses emit nothing. `data.status` carries the status.",
+						+ "`transaction.failed`. In-flight statuses emit nothing. `data.status` carries the status. A refund that reaches a final status "
+						+ "sends one more signed event, with the same signature scheme and headers (including a `Kodicia-Event-Id` that stays the "
+						+ "same on every attempt): `refund.completed` or `refund.failed`, whose `data` holds only `refundId`, `transactionId`, "
+						+ "`amount`, `currency`, `status` and `failureCode` (null unless the refund failed). Refund webhooks are not listed in the "
+						+ "webhook delivery views and cannot be redelivered.\n\n"
+						+ "**Refunds:** `POST /api/v1/merchant/transactions/{publicId}/refunds` (scope `refunds:write`) asks the gateway to "
+						+ "give money back for an `APPROVED` transaction; the refund is `REQUESTED`, then `COMPLETED` or `FAILED`. The "
+						+ "transaction keeps its status and shows `refundedAmount` and `refundableAmount`. What a gateway allows is part of its "
+						+ "capabilities: some only reverse the whole payment, and some only on the day of the payment. Read refunds with "
+						+ "`refunds:read`. Scopes `refunds:write` and `refunds:read` are never granted to existing keys. A COMPLETED refund gives "
+						+ "its amount back to the monthly amount limit (shown as `refunded` in the limits report) but not to the monthly "
+						+ "transaction count, and it is counted in the month of the ORIGINAL transaction.",
 				new String[] { "/api/v1/merchant/**" },
 				schemes(API_KEY_AUTH, new SecurityScheme().type(SecurityScheme.Type.APIKEY).in(SecurityScheme.In.HEADER)
 						.name("X-API-Key")

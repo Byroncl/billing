@@ -1,6 +1,12 @@
 package com.kodicia.billing.ops;
 
 import com.kodicia.billing.outbox.OutboxStatus;
+import com.kodicia.billing.transactions.service.ChargeJobHandler;
+import com.kodicia.billing.transactions.service.LinkInitiationJobHandler;
+import com.kodicia.billing.transactions.service.PaymentVerifyJobHandler;
+import com.kodicia.billing.transactions.service.RefundJobHandler;
+import com.kodicia.billing.transactions.webhook.RefundWebhookJobHandler;
+import com.kodicia.billing.transactions.webhook.WebhookJobHandler;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import jakarta.persistence.TypedQuery;
@@ -20,7 +26,8 @@ import org.springframework.stereotype.Repository;
 
 /**
  * Read-only outbox queries for the admin ops API. A job is read together with its owning transaction and tenant in ONE
- * projection (left joins: a job whose transaction is gone still shows), so a page costs one data statement plus one count
+ * projection (left joins: a job whose transaction is gone still shows; the REFUND and REFUND_WEBHOOK jobs reach their transaction
+ * through the refund), so a page costs one data statement plus one count
  * statement and a summary two statements, whatever the number of jobs, transactions or tenants. The payload and the
  * internal ids are never selected. The WHERE clause is built from the filters that are present; only whitelisted property
  * names reach the ORDER BY.
@@ -40,7 +47,17 @@ public class OutboxOpsQueries {
 
 	private static final String SELECT = "select j.publicId, j.type, j.status, j.attempts, j.maxAttempts, j.nextAttemptAt, "
 			+ "j.lockedAt, j.deadlineAt, j.lastError, j.createdAt, j.updatedAt, t.publicId, tn.publicId, tn.name, tn.slug";
-	private static final String FROM = " from OutboxJob j left join Transaction t on t.id = j.aggregateId "
+	/**
+	 * The job types whose aggregate id is a TRANSACTION id, and those whose aggregate id is a REFUND id (their transaction is the
+	 * refund's). Any other type (for example REENCRYPT, whose aggregate is a run) shows no transaction or tenant: treating its
+	 * aggregate id as a transaction id would show another tenant's data whenever two ids happen to match.
+	 */
+	private static final String TRANSACTION_AGGREGATES = quoted(ChargeJobHandler.TYPE, PaymentVerifyJobHandler.TYPE,
+			LinkInitiationJobHandler.TYPE, WebhookJobHandler.TYPE);
+	private static final String REFUND_AGGREGATES = quoted(RefundJobHandler.TYPE, RefundWebhookJobHandler.TYPE);
+	private static final String FROM = " from OutboxJob j left join Refund r on r.id = j.aggregateId and j.type in ("
+			+ REFUND_AGGREGATES + ") left join Transaction t on t.id = (case when j.type in (" + TRANSACTION_AGGREGATES
+			+ ") then j.aggregateId when j.type in (" + REFUND_AGGREGATES + ") then r.transactionId else -1 end) "
 			+ "left join Tenant tn on tn.id = t.tenantId";
 	/** The entity properties the page request can sort by (the page request already restricts them to a whitelist). */
 	private static final Set<String> SORTABLE = Set.of("createdAt", "updatedAt", "nextAttemptAt", "attempts", "status",
@@ -97,6 +114,11 @@ public class OutboxOpsQueries {
 	public Optional<JobRow> findByPublicId(UUID publicId) {
 		return em.createQuery(SELECT + FROM + " where j.publicId = :publicId", Object[].class)
 				.setParameter("publicId", publicId).getResultList().stream().findFirst().map(OutboxOpsQueries::row);
+	}
+
+	/** {@code 'A', 'B'} of constants defined in code (never user input). */
+	private static String quoted(String... types) {
+		return java.util.Arrays.stream(types).map(type -> "'" + type + "'").collect(java.util.stream.Collectors.joining(", "));
 	}
 
 	private static String orderBy(Sort sort) {

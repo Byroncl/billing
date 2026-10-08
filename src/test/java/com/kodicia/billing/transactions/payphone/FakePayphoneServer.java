@@ -50,6 +50,12 @@ public final class FakePayphoneServer {
 	public final List<Received> requests = new CopyOnWriteArrayList<>();
 	public volatile Function<Received, Reply> createLink = r -> Reply.ok("https://payp.page.link/aYu55");
 	public volatile Function<Received, Reply> sale = r -> Reply.status(404);
+	/**
+	 * The reversal endpoints ({@code POST /api/Reverse/Client} and {@code /api/Reverse}). The success answer is the boolean
+	 * {@code true}; failures are modelled by tests ({@code {"message": "...", "errorCode": 20}} with a 4xx, a 5xx, a 429).
+	 * UNVERIFIED against the real service: this reproduces only what the public documentation says.
+	 */
+	public volatile Function<Received, Reply> reverse = r -> Reply.ok("true");
 
 	public FakePayphoneServer() {
 		try {
@@ -87,6 +93,11 @@ public final class FakePayphoneServer {
 		requests.clear();
 		createLink = r -> Reply.ok("https://payp.page.link/aYu55");
 		sale = r -> Reply.status(404);
+		reverse = r -> Reply.ok("true");
+	}
+
+	public List<Received> reverseRequests() {
+		return requests.stream().filter(r -> r.path().startsWith("/api/Reverse")).toList();
 	}
 
 	public List<Received> linkRequests() {
@@ -108,6 +119,9 @@ public final class FakePayphoneServer {
 		}
 		else if (received.path().startsWith("/api/Sale/")) {
 			reply = sale.apply(received);
+		}
+		else if (received.path().startsWith("/api/Reverse")) {
+			reply = reverse.apply(received);
 		}
 		else {
 			reply = Reply.status(404);

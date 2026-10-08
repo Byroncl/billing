@@ -135,7 +135,10 @@ public class SecondProviderCapabilitiesTest extends TransactionsTestSupport {
 		assertThat(bank.get("maxAmount").decimalValue()).isEqualByComparingTo("5000.00");
 
 		assertThat(payphone.at("/supported/BANK_CATALOG").isMissingNode()).isTrue();
-		assertThat(payphone.at("/supported/REVERSAL").isMissingNode()).isTrue();
+		// T35a: Payphone reverses the whole amount the same day only; BankPay allows partial amounts with no same-day limit.
+		assertThat(payphone.at("/supported/REVERSAL/partial").asBoolean()).isFalse();
+		assertThat(payphone.at("/supported/REVERSAL/sameDayOnly").asBoolean()).isTrue();
+		assertThat(bank.at("/supported/REVERSAL/sameDayOnly").asBoolean()).isFalse();
 		assertThat(payphone.at("/supported/LINK_PAYMENT/ttlHoursMax").asInt()).isEqualTo(24);
 		assertThat(payphone.get("currencies")).extracting(JsonNode::asString).containsExactly("USD");
 		assertThat(payphone.get("minAmount").decimalValue()).isEqualByComparingTo("0.01");
@@ -198,10 +201,10 @@ public class SecondProviderCapabilitiesTest extends TransactionsTestSupport {
 						+ "\",\"credentials\":{\"merchantCode\":\"M-1\"},\"disabledCapabilities\":[\"NOPE_xyz\"]}"))
 				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.detail").value(containsString("known")))
 				.andExpect(content().string(org.hamcrest.Matchers.not(containsString("NOPE_xyz"))));
-		// REVERSAL exists in the vocabulary but PAYPHONE does not support it (not implemented yet).
+		// BANK_CATALOG exists in the vocabulary but PAYPHONE does not support it (REVERSAL is supported since T35a).
 		mvc.perform(post(base).header("Authorization", bearer()).contentType(MediaType.APPLICATION_JSON)
 				.content("{\"gatewayPublicId\":\"" + payphone.getPublicId()
-						+ "\",\"credentials\":{\"token\":\"t\",\"storeId\":\"s\"},\"disabledCapabilities\":[\"REVERSAL\"]}"))
+						+ "\",\"credentials\":{\"token\":\"t\",\"storeId\":\"s\"},\"disabledCapabilities\":[\"BANK_CATALOG\"]}"))
 				.andExpect(status().isBadRequest())
 				.andExpect(jsonPath("$.detail").value(containsString("capabilities the gateway supports")));
 

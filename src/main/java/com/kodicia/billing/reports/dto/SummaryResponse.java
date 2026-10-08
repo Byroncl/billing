@@ -18,13 +18,16 @@ public record SummaryResponse(
 		@Schema(description = "approved / (approved + declined + failed) by count, as a fraction (0.6667 = 66.67%). "
 				+ "null when there is no settled transaction.", nullable = true, example = "0.6667") BigDecimal approvalRate,
 		@Schema(description = "approvedAmount / approved count in USD with 2 decimals. null when nothing was approved.",
-				nullable = true, example = "28.79") BigDecimal averageApprovedTicket) {
+				nullable = true, example = "28.79") BigDecimal averageApprovedTicket,
+		@Schema(description = "USD refunded by COMPLETED refunds out of the transactions of the period (attributed to the period of "
+				+ "the ORIGINAL transaction, not of the refund). `approvedAmount` stays the gross approved sum.",
+				example = "10.00") BigDecimal refundedAmount) {
 
 	public static SummaryResponse from(Instant from, Instant to, Summary s) {
 		return new SummaryResponse(from, to, StatusTotalResponse.from(s.pending()),
 				StatusTotalResponse.from(s.approved()), StatusTotalResponse.from(s.declined()),
 				StatusTotalResponse.from(s.failed()), StatusTotalResponse.from(s.canceled()),
 				StatusTotalResponse.from(s.expired()), s.totalCount(), s.approvedAmount(), s.approvalRate(),
-				s.averageApprovedTicket());
+				s.averageApprovedTicket(), s.refundedAmount());
 	}
 }

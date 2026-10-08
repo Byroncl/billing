@@ -84,7 +84,8 @@ class TransactionStatusTest {
 		assertThat(EventType.EXPIRED.toStatus()).isEqualTo(EXPIRED);
 		assertThat(EventType.FAILED.toStatus()).isEqualTo(FAILED);
 		// T29 adds the status-neutral PROVIDER_NOTIFIED: the nine status-changing types above are unchanged.
-		assertThat(EventType.values()).hasSize(10);
+		// T35a adds the three status-neutral refund events (REFUND_REQUESTED, REFUND_COMPLETED, REFUND_FAILED).
+		assertThat(EventType.values()).hasSize(13);
 		assertThat(java.util.Arrays.stream(EventType.values()).filter(EventType::changesStatus)).hasSize(9);
 		assertThat(EventType.PROVIDER_NOTIFIED.toStatus()).isNull();
 		for (TransactionStatus s : TransactionStatus.values()) {
@@ -177,8 +178,11 @@ class TransactionStatusTest {
 	void theReasonCodeSetIsSmallAndDocumented() {
 		assertThat(ReasonCode.values()).extracting(Enum::name).containsExactlyInAnyOrder("PROVIDER_APPROVED",
 				"PROVIDER_DECLINED", "PROVIDER_CANCELED", "PROVIDER_FAILED", "LINK_TTL_ELAPSED",
-				"LINK_CREATION_FAILED", "ATTEMPTS_EXHAUSTED", "PROVIDER_UNREACHABLE");
+				"LINK_CREATION_FAILED", "ATTEMPTS_EXHAUSTED", "PROVIDER_UNREACHABLE",
+				// T35a: the fixed codes of the refund events.
+				"REFUND_CUSTOMER_REQUEST", "REFUND_DUPLICATE", "REFUND_FRAUD", "REFUND_OTHER", "REFUND_PROVIDER_CONFIRMED",
+				"REFUND_NOT_SUPPORTED", "REFUND_WINDOW_CLOSED", "REFUND_PROVIDER_REJECTED");
 		assertThat(Source.values()).extracting(Enum::name).containsExactlyInAnyOrder("WIDGET", "WORKER",
-				"PROVIDER_QUERY", "NOTIFICATION", "SYSTEM");
+				"PROVIDER_QUERY", "NOTIFICATION", "SYSTEM", "API");
 	}
 }

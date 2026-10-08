@@ -101,6 +101,21 @@ public class TransactionEvent {
 				occurredAt);
 	}
 
+	/**
+	 * One of the status-neutral refund events (REFUND_REQUESTED, REFUND_COMPLETED, REFUND_FAILED): a refund never changes the
+	 * transaction status, so {@code status} (the status the transaction has) is both the from and the to status. The reason is the
+	 * fixed refund reason or failure code, never free text.
+	 *
+	 * @throws IllegalArgumentException when {@code type} is not a refund event
+	 */
+	public static TransactionEvent refund(Long transactionId, TransactionStatus status, EventType type, ReasonCode reason,
+			Source source, Instant occurredAt) {
+		if (!type.isRefund()) {
+			throw new IllegalArgumentException(type + " is not a refund event");
+		}
+		return new TransactionEvent(transactionId, status, status, type, reason, source, null, occurredAt);
+	}
+
 	/** The short code itself, or null when it is absent or is not a short fixed code (free text must never be stored). */
 	static String sanitize(String providerStatus) {
 		return providerStatus != null && PROVIDER_STATUS.matcher(providerStatus).matches() ? providerStatus : null;

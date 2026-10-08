@@ -14,13 +14,19 @@ import com.kodicia.billing.transactions.adapter.GatewayFlow;
 import com.kodicia.billing.transactions.adapter.InitiationRequest;
 import com.kodicia.billing.transactions.adapter.InitiationResult;
 import com.kodicia.billing.transactions.adapter.PaymentGatewayAdapter;
+import com.kodicia.billing.transactions.adapter.ReversalRequest;
+import com.kodicia.billing.transactions.adapter.ReversalResult;
 import com.kodicia.billing.transactions.service.CapabilityGuard;
 import com.kodicia.billing.transactions.service.GatewayResolver;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Function;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.boot.test.context.TestComponent;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
@@ -84,6 +90,29 @@ final class BankPayProvider {
 		@Override
 		public Optional<ChargeResult> queryStatus(ChargeQuery query) {
 			return Optional.empty();
+		}
+
+		/** What {@link #reverse} answers; tests replace it (or make it throw: a thrown exception is a transient failure). */
+		volatile Function<ReversalRequest, ReversalResult> reversal = r -> ReversalResult.completed();
+		/** Every reversal the shared code asked of this provider, with whether a database transaction was active at the time. */
+		final List<ReversalRequest> reversals = new CopyOnWriteArrayList<>();
+		final List<Boolean> reversalTransactionActive = new CopyOnWriteArrayList<>();
+
+		/**
+		 * The refund layer is generic: this provider reverses through the SAME port as Payphone with other rules (partial amounts,
+		 * no same-day limit, declared above) and no shared code knows it.
+		 */
+		@Override
+		public ReversalResult reverse(ReversalRequest request) {
+			reversals.add(request);
+			reversalTransactionActive.add(TransactionSynchronizationManager.isActualTransactionActive());
+			return reversal.apply(request);
+		}
+
+		void reset() {
+			reversal = r -> ReversalResult.completed();
+			reversals.clear();
+			reversalTransactionActive.clear();
 		}
 	}
 

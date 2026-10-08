@@ -1,7 +1,8 @@
 package com.kodicia.billing.transactions.domain;
 
 /**
- * What happened in one history event. Each type except the status-neutral {@link #PROVIDER_NOTIFIED} leads to exactly ONE
+ * What happened in one history event. Each type except the status-neutral ones ({@link #PROVIDER_NOTIFIED} and the three refund
+ * events, see {@link #isRefund()}) leads to exactly ONE
  * status ({@link #toStatus()}), so the status a
  * transition produces and the event that records it can never disagree: the recorder derives the target status from the
  * type. {@link #LINK_FAILED} and {@link #FAILED} both lead to FAILED: the first is a payment link that could not be created,
@@ -28,7 +29,17 @@ public enum EventType {
 	 * transition table does not know it. Only the recorder writes it, with the status the transaction has at that moment as both its
 	 * from and its to status.
 	 */
-	PROVIDER_NOTIFIED(null);
+	PROVIDER_NOTIFIED(null),
+	/**
+	 * A refund of this payment was requested (T35a). STATUS-NEUTRAL like {@link #PROVIDER_NOTIFIED}: a refund never changes the
+	 * transaction status (it stays APPROVED), so the event's from and to status are the status the transaction has. Written only
+	 * through {@link com.kodicia.billing.transactions.service.TransactionRecorder#recordRefund}, with a refund reason code.
+	 */
+	REFUND_REQUESTED(null),
+	/** The refund was confirmed by the provider and counted in the transaction's refunded amount. Status-neutral. */
+	REFUND_COMPLETED(null),
+	/** The refund failed (a fixed failure reason code); nothing was refunded. Status-neutral. */
+	REFUND_FAILED(null);
 
 	private final TransactionStatus toStatus;
 
@@ -44,6 +55,11 @@ public enum EventType {
 	/** False only for the status-neutral {@link #PROVIDER_NOTIFIED}: every other type moves the transaction to {@link #toStatus()}. */
 	public boolean changesStatus() {
 		return toStatus != null;
+	}
+
+	/** True for the three refund events, which describe a refund and never a status change. */
+	public boolean isRefund() {
+		return this == REFUND_REQUESTED || this == REFUND_COMPLETED || this == REFUND_FAILED;
 	}
 
 	/** The usual event type for reaching {@code status} (FAILED maps to {@link #FAILED}, not {@link #LINK_FAILED}). */

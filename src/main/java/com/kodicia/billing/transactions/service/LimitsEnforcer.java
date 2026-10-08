@@ -32,7 +32,7 @@ public class LimitsEnforcer {
 	}
 
 	/** In-flight + APPROVED usage of the tenant in the current Guayaquil month (what the monthly limits count). */
-	public record Usage(long count, BigDecimal amount) {
+	public record Usage(long count, BigDecimal amount, BigDecimal refunded) {
 	}
 
 	/** The current calendar month in {@link BillingConstants#ZONE}. */
@@ -40,10 +40,15 @@ public class LimitsEnforcer {
 		return MonthWindow.containing(clock.instant(), BillingConstants.ZONE);
 	}
 
-	/** Usage of the current month, computed with the same rule {@link #check} enforces. */
+	/**
+	 * Usage of the current month, computed with the same rule {@link #check} enforces (the same statuses, window and NET amount),
+	 * in ONE statement: the count (not reduced by refunds), the amount net of COMPLETED refunds and the refunded part.
+	 */
 	public Usage usage(Long tenantId) {
 		MonthWindow window = currentWindow();
-		return new Usage(countUsed(tenantId, window), amountUsed(tenantId, window));
+		Object[] row = transactions
+				.usageInWindow(tenantId, TransactionStatus.COUNTED_FOR_LIMITS, window.from(), window.to()).get(0);
+		return new Usage(((Number) row[0]).longValue(), (BigDecimal) row[1], (BigDecimal) row[2]);
 	}
 
 	private long countUsed(Long tenantId, MonthWindow window) {

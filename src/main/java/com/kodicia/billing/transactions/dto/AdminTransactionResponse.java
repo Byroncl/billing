@@ -32,11 +32,12 @@ public record AdminTransactionResponse(
 		@Schema(description = "The provider's own reference for the payment, once known.", example = "ref-123456", nullable = true) String gatewayReference,
 		@Schema(description = "Whether a payment link was created for the customer. The link is never returned.", example = "true") boolean hasPaymentLink,
 		@Schema(description = "When the transaction was created (ISO-8601, UTC).", example = "2026-02-10T15:00:00Z") Instant createdAt,
-		@Schema(description = "When it last changed (ISO-8601, UTC).", example = "2026-02-10T15:00:20Z") Instant updatedAt) {
+		@Schema(description = "When it last changed (ISO-8601, UTC).", example = "2026-02-10T15:00:20Z") Instant updatedAt,
+		@Schema(description = "USD already given back by COMPLETED refunds, 2 decimals (the transaction status does not change).", example = "10.00") BigDecimal refundedAmount) {
 
 	public static AdminTransactionResponse from(AdminTransactionRow r) {
 		return new AdminTransactionResponse(r.publicId(), r.checkoutSessionPublicId(), r.tenantPublicId(), r.tenantName(),
 				r.tenantSlug(), r.externalId(), r.amount(), BillingConstants.CURRENCY, r.description(), r.gatewayCode(),
-				r.status(), r.gatewayReference(), r.hasPaymentLink(), r.createdAt(), r.updatedAt());
+				r.status(), r.gatewayReference(), r.hasPaymentLink(), r.createdAt(), r.updatedAt(), r.refundedAmount());
 	}
 }

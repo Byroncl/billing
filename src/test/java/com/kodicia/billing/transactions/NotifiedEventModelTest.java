@@ -32,7 +32,8 @@ class NotifiedEventModelTest {
 		assertThat(EventType.PROVIDER_NOTIFIED.toStatus()).isNull();
 		assertThat(EventType.PROVIDER_NOTIFIED.changesStatus()).isFalse();
 		for (EventType type : EventType.values()) {
-			if (type != EventType.PROVIDER_NOTIFIED) {
+			// The refund events (T35a) are status-neutral too: a refund never changes the transaction status.
+			if (type != EventType.PROVIDER_NOTIFIED && !type.isRefund()) {
 				assertThat(type.changesStatus()).as(type.name()).isTrue();
 				assertThat(type.toStatus()).as(type.name()).isNotNull();
 			}

@@ -79,7 +79,7 @@ public class ReportsService {
 		Map<String, List<StatusRow>> byCode = new TreeMap<>();
 		for (GatewayStatusRow row : rows) {
 			byCode.computeIfAbsent(row.gatewayCode(), k -> new ArrayList<>())
-					.add(new StatusRow(row.status(), row.count(), row.amount()));
+					.add(new StatusRow(row.status(), row.count(), row.amount(), row.refunded()));
 		}
 		return byCode.entrySet().stream().map(e -> new GatewaySummary(e.getKey(), summarize(e.getValue()))).toList();
 	}
@@ -137,7 +137,7 @@ public class ReportsService {
 		TenantLimits l = limits.findByTenantId(tenantId).orElse(null);
 		LimitsEnforcer.Usage used = limitsEnforcer.usage(tenantId);
 		CountUsage count = countUsage(l == null ? null : l.getMonthlyTransactionCountLimit(), used.count());
-		AmountUsage amount = amountUsage(l == null ? null : l.getMonthlyTransactionAmountLimit(), used.amount());
+		AmountUsage amount = amountUsage(l == null ? null : l.getMonthlyTransactionAmountLimit(), used.amount(), used.refunded());
 		return new LimitsUsage(window.from(), window.to(), l == null ? null : l.getMaxTransactionAmount(), count,
 				amount);
 	}
@@ -149,11 +149,11 @@ public class ReportsService {
 	}
 
 	/** The amount block of the limits report (shared with the admin alerts). */
-	static AmountUsage amountUsage(BigDecimal limit, BigDecimal used) {
+	static AmountUsage amountUsage(BigDecimal limit, BigDecimal used, BigDecimal refunded) {
 		BigDecimal usedAmount = used.setScale(2, RoundingMode.HALF_UP);
 		return new AmountUsage(limit, usedAmount,
 				limit == null ? null : limit.subtract(usedAmount).max(ZERO_MONEY).setScale(2, RoundingMode.HALF_UP),
-				limit == null ? null : percent(usedAmount, limit));
+				limit == null ? null : percent(usedAmount, limit), refunded.setScale(2, RoundingMode.HALF_UP));
 	}
 
 	private static BigDecimal percent(BigDecimal used, BigDecimal limit) {
@@ -180,6 +180,8 @@ public class ReportsService {
 				: BigDecimal.valueOf(approved.count()).divide(BigDecimal.valueOf(settled), 4, RoundingMode.HALF_UP);
 		BigDecimal average = approved.count() == 0 ? null
 				: approved.amount().divide(BigDecimal.valueOf(approved.count()), 2, RoundingMode.HALF_UP);
-		return new Summary(pending, approved, declined, failed, canceled, expired, total, approved.amount(), rate, average);
+		BigDecimal refunded = rows.stream().map(StatusRow::refunded).reduce(ZERO_MONEY, BigDecimal::add);
+		return new Summary(pending, approved, declined, failed, canceled, expired, total, approved.amount(), rate, average,
+				refunded);
 	}
 }
