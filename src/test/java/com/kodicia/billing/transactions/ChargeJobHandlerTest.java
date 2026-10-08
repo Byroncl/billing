@@ -107,6 +107,23 @@ public class ChargeJobHandlerTest extends TransactionsTestSupport {
 	}
 
 	@Test
+	void credentialsEncryptedWithAnUnknownKeyIdRetryWithAFixedReasonAndNeverCallTheGateway() {
+		Merchant m = merchantWithAdapter();
+		m.tenantGateway().replaceCredentials(
+				com.kodicia.billing.crypto.LegacyCiphertexts.underUnknownKey("{\"apiKey\":\"SENTINELUNKNOWN\"}"));
+		tenantGateways.saveAndFlush(m.tenantGateway());
+		Transaction t = pendingTransaction(m);
+
+		JobOutcome outcome = handler.handle(job(t, 0));
+
+		assertThat(outcome.kind()).isEqualTo(JobOutcome.Kind.RETRY);
+		assertThat(outcome.reason()).isEqualTo("Gateway credentials unavailable");
+		assertThat(adapter.calls).isEmpty();
+		assertThat(adapter.queries).isEmpty();
+		assertThat(t.getStatus()).isEqualTo(TransactionStatus.PENDING);
+	}
+
+	@Test
 	void adapterExceptionIsTransientAndLeavesTheTransactionPending() {
 		Transaction t = pendingTransaction(merchantWithAdapter());
 		adapter.behaviour = r -> {

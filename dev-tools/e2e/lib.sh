@@ -71,3 +71,56 @@ create_session() {
   expect_code "create checkout session" 201
   SESSION_TOKEN=$(jget token) || die "the session response has no token"
 }
+
+# wait_healthy <container...> : waits (bounded, up to 5 minutes) until each container reports healthy; dies on exited/dead/
+# unhealthy/missing or on timeout, printing the last log lines (they hold no secrets). Same loop as up.sh.
+wait_healthy() {
+  local name health deadline=$((SECONDS + 300))
+  for name in "$@"; do
+    while true; do
+      health=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$name" 2>/dev/null || echo missing)
+      [[ $health == healthy ]] && break
+      if [[ $health == exited || $health == dead || $health == unhealthy || $health == missing ]]; then
+        echo "Last log lines of $name (the logs hold no secrets):" >&2
+        docker logs --tail 20 "$name" >&2 || true
+        die "$name is $health"
+      fi
+      (( SECONDS < deadline )) || die "timeout waiting for $name (state: $health)"
+      sleep 3
+    done
+    echo "  $name is healthy"
+  done
+}
+
+# second_key_configured : true when .env.e2e already carries a non-empty KODICIA_CRYPTO_KEYS (the switch was made earlier)
+second_key_configured() {
+  local line
+  while IFS= read -r line; do
+    [[ $line == KODICIA_CRYPTO_KEYS=?* ]] && return 0
+  done <"$ENV_FILE"
+  return 1
+}
+
+# switch_to_second_key : scenario 9 of the e2e driver. Appends a freshly generated second key (openssl rand -base64 32, written
+# straight into the git-ignored env file and NEVER printed) and the active key id k1 to .env.e2e, then RECREATES ONLY the app
+# container (no dependencies, no rebuild) so it starts with the keyring [k0, k1] and k1 active, and waits until it is healthy.
+# Idempotent: when the env file already names a second key (a previous run) nothing is changed or restarted.
+switch_to_second_key() {
+  [[ -f $ENV_FILE ]] || die "$ENV_FILE not found: run dev-tools/e2e/up.sh first"
+  if second_key_configured; then
+    echo "The e2e application already runs with the second key (an earlier run switched it): nothing to do."
+    return 0
+  fi
+  command -v openssl >/dev/null || die "openssl is not installed"
+  (
+    umask 077
+    {
+      echo "KODICIA_CRYPTO_KEYS=k1:$(openssl rand -base64 32)"
+      echo "KODICIA_CRYPTO_ACTIVE_KEY_ID=k1"
+    } >>"$ENV_FILE"
+  )
+  echo "A second key (k1) was generated into the env file (not printed) and made the active one."
+  echo "Recreating ONLY the application container so it reads the new keyring..."
+  dc up -d --no-deps app 2>&1 | tail -n 5
+  wait_healthy kodicia-e2e-app
+}

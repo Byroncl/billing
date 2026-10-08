@@ -110,6 +110,9 @@ class ProblemResponsesCustomizer implements OpenApiCustomizer {
 				if (write) {
 					codes.put("409", "The resource is in a state that does not allow this operation or already exists.");
 				}
+				if (path.endsWith("/reencrypt")) {
+					codes.put("422", "Every stored secret is already under the active key: there is nothing to re-encrypt.");
+				}
 				if (path.endsWith("/notification-key")) {
 					codes.put("422", "The gateway sends no notifications for this tenant (not supported by its adapter, or switched off).");
 				}

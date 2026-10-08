@@ -41,6 +41,8 @@ Required to boot (the app refuses to start without them): `GATEWAY_CREDENTIALS_K
 | `JWT_SECRET` | YES | Base64, at least 32 bytes. Signs platform-admin access tokens (HS256, issuer `kodicia-billing`). |
 | `PLATFORM_ADMIN_EMAIL`, `PLATFORM_ADMIN_PASSWORD` | no | First platform admin, created at startup ONLY when `platform_users` is empty and both are set (password 12+ chars, at most 72 bytes; never logged). Remove them once the admin exists. |
 | `DOCS_ENABLED` | no | `true` by default in the app (compose default `false`). Turns off both the OpenAPI JSON and Scalar. |
+| `KODICIA_CRYPTO_KEYS` | no | Extra encryption keys for rotation, `id:base64,id:base64` (ids `[a-z0-9]{1,8}`, never `k0`; `k0` is `GATEWAY_CREDENTIALS_KEY`). Empty = single-key deployment. See "Encryption key rotation, operator runbook (T37b)". |
+| `KODICIA_CRYPTO_ACTIVE_KEY_ID` | no | The key id new secrets are encrypted under, default `k0`. Must name a configured key. |
 | `KODICIA_RATELIMIT_ENABLED` | no | `true` by default. `false` switches EVERY in-memory rate limit off (see "Rate limiting (T36a)"). |
 | `KODICIA_RATELIMIT_PEPPER` | no | Optional base64 secret (at least 16 bytes, e.g. `openssl rand -base64 32`) that keys the in-memory bucket hashes. NOT `JWT_SECRET`, NOT `GATEWAY_CREDENTIALS_KEY`. |
 | `DB_CONNECTION_TIMEOUT_MS` | no | Hikari connection timeout, default `5000`. |
@@ -166,7 +168,7 @@ In-flight = PENDING, QUEUED, AWAITING_PAYMENT (`TransactionStatus.IN_FLIGHT`): n
 ```
 bash dev-tools/e2e/up.sh        # build + start + wait healthy
 bash dev-tools/e2e/seed.sh      # tenant, key, PAYPHONE gateway with fake credentials
-bash dev-tools/e2e/run-e2e.sh   # 8 scenarios (happy, cancel, 401/403, queue, idempotency, CORS, notification hint, login lockout + real 429), exit 1 on FAIL
+bash dev-tools/e2e/run-e2e.sh   # 9 scenarios (happy, cancel, 401/403, queue, idempotency, CORS, notification hint, login lockout + real 429, key rotation), exit 1 on FAIL
 bash dev-tools/e2e/demo.sh      # optional: demo page on 127.0.0.1:8099 + api-base, public key and a fresh token
 bash dev-tools/e2e/down.sh      # remove everything of kodicia-e2e, verify nothing remains
 ```
@@ -232,6 +234,71 @@ Brute-force protection per (account, address) PAIR, stored in the database (migr
 **Clean-up and observability.** `LoginAttemptCleanupScheduler` (every `cleanup-interval-ms`) deletes the idle pairs; during a database outage it logs one collapsed WARN (no stack trace) and resumes. `RateLimitStats`: `login-lockout` (`allowed` = attempts whose pair was not locked, `limited` = attempts answered 401 because the pair was locked) and `login-lockout-started` (`allowed` = locks started); no subject in any name.
 
 **Manual unlock.** There is NO unlock endpoint and it is not a feature to expose. If ever needed, delete the row of the pair from `login_attempts` (identify it by the hashes, not by e-mail: compute them as described above or clear the whole table); otherwise the lock ends by itself (at most 1 hour) and the rows expire after `retention`.
+
+## Test context budget
+
+The suite runs many distinct Spring test contexts (every different combination of `@SpringBootTest`/slice type, `@TestPropertySource`, `@Import`, `@MockitoBean` and active configuration is its own context, each with its own H2 database and a 10-connection pool; the Postgres group has one pool per context too).
+
+- Known H2 problem: H2 2.4.x caches the evaluation of a CHECK constraint (for example `outbox_jobs ... IN (...)`) together with the FIRST session that evaluated it. If the context cache is full and the context that owns that first session is evicted, later inserts into such a table fail with `Check constraint invalid ... database has been closed`. Reproduction (3 errors): `./mvnw -o -B test -Dtest='OutboxOutageTest,OutboxDeferralTest' -Dspring.test.context.cache.maxSize=1` on a tree WITHOUT `src/test/resources/spring.properties`, or the same command with no `-D` after setting that file's value to `1`.
+- Protection (it does NOT cure H2): `src/test/resources/spring.properties` sets `spring.test.context.cache.maxSize=100` (Spring's default is 32), so the default run never evicts. Spring reads a local `spring.properties` BEFORE JVM system properties, so a `-Dspring.test.context.cache.maxSize=...` on the command line does NOT override it (with the file present the forced `=1` command above passes: that is the file working, not the bug gone). `TestContextCacheSettingsTest` fails if the file is removed or lowered to 32 or less. To reproduce the failure again, lower the value in the file temporarily.
+- Rules for new tests: reuse the existing base classes (`RateLimitIntegrationTestBase`, `LoginLockoutContextBase`, `TransactionsTestSupport`, `PgIntegrationTest`, the `Pg*` subclasses pattern) and avoid inventing new distinct contexts (one new `@TestPropertySource` value = one new context). Prefer plain unit tests and `ApplicationContextRunner` for configuration checks. If you must add a context, share it through a base class used by several test classes.
+
+## Encryption key rotation, crypto core (T37a)
+
+(Part 1 of T37; the REENCRYPT job, run table, admin endpoints and the operator runbook come with T37b.)
+
+- **Format.** New writes are `<keyId>.<base64(IV[12] || ciphertext || tag[16])>` (key id `[a-z0-9]{1,8}`, so at most 9 extra characters; verified to fit `webhook_secret_encrypted` VARCHAR(500) and `token_encrypted` VARCHAR(512)). The key id bytes are bound as GCM additional authenticated data. Values WITHOUT a prefix are LEGACY (everything written before this change): read with key `k0` and NO AAD. A dot in a stored value always means v2 (standard base64 has none); a dotted value with a bad prefix is malformed and never decrypts.
+- **Compatibility.** With only `GATEWAY_CREDENTIALS_KEY` set nothing changes for the operator: the application starts exactly as before, every stored value stays readable, and new writes become `k0.<...>`. An OLDER build cannot read `k0.` values (it would fail to base64-decode them), so do not roll back to a pre-T37 build after the new one has written secrets.
+- **Keyring.** `GATEWAY_CREDENTIALS_KEY` (`gateway.credentials.key`) is key `k0`. Optional extra keys: `KODICIA_CRYPTO_KEYS=k1:<base64>,k2:<base64>`; active key for new writes: `KODICIA_CRYPTO_ACTIVE_KEY_ID` (default `k0`). Startup fails with a fixed message (never echoing a value) for: bad base64, not exactly 32 bytes, duplicate ids, `k0` in the list, an id outside `[a-z0-9]{1,8}` (or `legacy`/`unknown`), empty entries, an unknown active id. A blank `GATEWAY_CREDENTIALS_KEY` is accepted ONLY together with `KODICIA_CRYPTO_KEYS` and a non-`k0` active id (the final retirement step, after re-encryption).
+- **Unknown key id** (a stored value names a key that is not configured): `UnknownKeyIdException` (an `IllegalStateException`, fixed message). Charge and webhook jobs RETRY with their existing fixed reasons, the link flow reports a link failure / no credentials, and the idempotent replay answers the fixed 503 (never 500).
+- **Registered encrypted columns** (`crypto/EncryptedColumn`, one bean each): `tenant_gateways.credentials_encrypted`, `tenant_settings.webhook_secret_encrypted`, `idempotency_keys.token_encrypted`. A new encrypted column MUST be registered: `EncryptedWritersGuardTest` fails when production code encrypts for an undeclared column (see its Javadoc).
+
+## Encryption key rotation, operator runbook (T37b)
+
+Part 2 of T37: the re-encryption job, the run table (migration V23 `crypto_rotation_runs`), the three admin endpoints and the e2e scenario 9. The crypto core (format, keyring, registry) is the T37a section above.
+
+### What is encrypted, and what is not
+Exactly three columns, all rotated by the same job (the registry `EncryptedColumns`; a guard test fails if production code encrypts for any other):
+- `tenant_gateways.credentials_encrypted` (each tenant's provider credentials),
+- `tenant_settings.webhook_secret_encrypted` (the webhook signing secret),
+- `idempotency_keys.token_encrypted` (replay tokens, live at most 24 h).
+
+Out of scope: rotating `JWT_SECRET` (changing it and restarting invalidates every session; access tokens last 60 minutes, so nothing is lost but logins), per-tenant keys, and KMS/Vault (the keyring in `crypto/Keyring` is the seam where a KMS lookup would plug in). The password hashes, the API key hashes and `KODICIA_RATELIMIT_PEPPER` are not encrypted data and are not affected.
+
+### The procedure, step by step
+1. **Generate** a new key: `openssl rand -base64 32`. Store it in your secret manager first.
+2. **Add it** to the configuration without removing anything: `KODICIA_CRYPTO_KEYS=k1:<the new key>` (more keys: `k1:...,k2:...`). Keep `GATEWAY_CREDENTIALS_KEY` (it is `k0`) unchanged.
+3. **Activate it**: `KODICIA_CRYPTO_ACTIVE_KEY_ID=k1`. From now on every NEW secret is written under `k1`; the old ones are still read with the key their value names.
+4. **Restart** the application (a bad key, a duplicate id or an unknown active id stops the start with a fixed message that never prints the key).
+5. **Check**: `GET /api/v1/admin/crypto/status` (platform token). It shows `keyIds` (ids only), `activeKeyId` `k1`, and per column the exact number of values under each key id, including `legacy` (written before rotation existed, read with `k0`) and `unknown`.
+6. **Dry run**: `POST /api/v1/admin/crypto/reencrypt?dryRun=true` (202). It decrypts and verifies everything and reports what it would do; it writes nothing to the encrypted columns. Watch `lastRun` in the status until it is `COMPLETED`; investigate any `UNKNOWN_KEY` or `CORRUPT` count (those values cannot be read today and the real run would leave them as they are).
+7. **Run it**: `POST /api/v1/admin/crypto/reencrypt` (optional `batchSize`, 1 to 1000, default 200). It returns 202 at once and works in the background, one batch every few seconds, resumable and safe to run on several instances. Watch `GET .../status` until `lastRun.status` is `COMPLETED` and the counts of the old ids are 0. `POST .../reencrypt/cancel` stops it after the current batch if you need to.
+8. **Retire the old key only when the status says so**: `retirableKeyIds` lists the keys that no stored value uses in ANY column (`k0` additionally needs `legacy` = 0). Never remove a key that is not listed: every value still under it would become unreadable.
+9. **Remove it**: delete the old key from the configuration (for `k0`: set `GATEWAY_CREDENTIALS_KEY` to blank AND keep `KODICIA_CRYPTO_KEYS` with at least the active key; this combination is accepted only for that purpose) and restart. The status afterwards must still show every count under the remaining key(s).
+10. **Keep the old key backed up** in the secret manager until you are sure nothing (a database backup, a replica, a rollback image) still needs it. A database backup taken before the rotation can only be read with the old key.
+
+### What the job does and guarantees
+- Per row: decrypt, encrypt under the ACTIVE key, VERIFY by decrypting the new value and comparing it in memory, then replace with a compare-and-set (`WHERE id = ? [AND version = ?] AND column = <old value>`). A normal request that changed or locked the row meanwhile always wins (reported as `CONFLICT`; a bounded follow-up pass, three passes in total, re-encrypts the newer value). Values that cannot be read are left untouched and counted: `UNKNOWN_KEY` (the key id is not configured) and `CORRUPT` (cannot be decrypted or failed verification). They never cause an endless scan.
+- One batch per outbox job execution, then the job defers itself, so the worker keeps serving charges and webhooks in between. Progress and the re-encrypted rows commit together, so a crash or a restart resumes from the stored position and never double counts. A database outage defers the job (one collapsed WARN, no stack trace) and nothing wrong is stored. A run not finished after 7 days is failed by the job deadline, which frees the slot.
+- Exactly one run at a time (a unique `active_marker` in V23): a second start answers 409. Nothing secret is ever stored in the run record, the job, the logs or a response.
+
+### Endpoints (platform token, `/api/v1/admin/crypto`, documented in the Scalar admin group)
+| Call | Answer |
+|---|---|
+| `GET /status` | 200 `{keyIds, activeKeyId, columns[{name, counts{<id>.., legacy, unknown}}], retirableKeyIds, lastRun}` |
+| `POST /reencrypt?dryRun=&batchSize=` | 202 with the run (`runId`, `status` RUNNING, ...); 400 bad `batchSize`/`dryRun`; 409 a run is active; 422 every secret is already under the active key |
+| `POST /reencrypt/cancel` | 200 with the run (`cancelRequested` true; it ends CANCELED at the next batch boundary); 409 when no run is active |
+
+Any platform user may call them today. A dedicated permission, `crypto:rotate`, is planned with the roles work (T40).
+
+### Rollback
+- **Before step 7** (nothing re-encrypted): set `KODICIA_CRYPTO_ACTIVE_KEY_ID` back to `k0` (or remove the keys) and restart. Values written under `k1` meanwhile need `k1` to be read: keep `k1` configured (active `k0`) until a re-encrypt run back to `k0` is done, or until the status shows its counts are 0.
+- **After a run**: to go back to the old key, set it active again, keep BOTH keys configured, run `POST /reencrypt` (the same job now moves everything back) and only retire `k1` when the status lists it in `retirableKeyIds`.
+- **Builds older than T37 cannot read v2 values** (`<keyId>.<base64>`): a pre-T37 build fails on any value written since T37a (even with the default configuration, which writes `k0.<...>`). Do not roll the application image back past T37 after it has written secrets; restoring a database backup taken before T37 together with the old build is the only way back.
+- A run that is stuck can be canceled; a canceled or failed run leaves every row either fully re-encrypted or untouched, so a new run simply continues.
+
+### e2e scenario 9
+`run-e2e.sh` runs scenarios 1 to 8 (phase 1), then appends a freshly generated second key and the active id `k1` to the git-ignored `.env.e2e` (never printed), RECREATES ONLY the `kodicia-e2e-app` container and waits until it is healthy, then runs scenario 9 (phase 2): status shows `[k0, k1]` with `k1` active, a dry run changes nothing, the real run completes with the old counts at 0 and `k0` retirable, a payment is APPROVED with the re-encrypted gateway credentials, and the webhook job's recorded reason is `BLOCKED_ADDRESS` (not `SECRET_UNAVAILABLE`), which proves the re-encrypted secret was decrypted. A second run of `run-e2e.sh` finds the stack already rotated and still passes (the `422` "nothing pending" is the expected answer there). Details: `dev-tools/e2e/README.md`.
 
 ## 8. Done
 | Area | Notes |
