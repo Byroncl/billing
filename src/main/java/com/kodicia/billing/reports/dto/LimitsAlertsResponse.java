@@ -30,7 +30,7 @@ public record LimitsAlertsResponse(
 					new CountUsageResponse(a.monthlyCount().limit(), a.monthlyCount().used(),
 							a.monthlyCount().remaining(), a.monthlyCount().percentUsed()),
 					new AmountUsageResponse(a.monthlyAmount().limit(), a.monthlyAmount().used(),
-							a.monthlyAmount().remaining(), a.monthlyAmount().percentUsed()));
+							a.monthlyAmount().remaining(), a.monthlyAmount().percentUsed(), a.monthlyAmount().refunded()));
 		}
 	}
 

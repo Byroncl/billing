@@ -10,6 +10,8 @@ import com.kodicia.billing.transactions.adapter.GatewayRateLimits;
 import com.kodicia.billing.transactions.adapter.InitiationRequest;
 import com.kodicia.billing.transactions.adapter.InitiationResult;
 import com.kodicia.billing.transactions.adapter.PaymentGatewayAdapter;
+import com.kodicia.billing.transactions.adapter.ReversalRequest;
+import com.kodicia.billing.transactions.adapter.ReversalResult;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
@@ -34,6 +36,10 @@ public class PayphoneGatewayAdapter implements PaymentGatewayAdapter {
 	public static final String CODE = "PAYPHONE";
 	/** The last path segment of the notification URL: Payphone requires the method to be named {@code NotificacionPago}. */
 	public static final String NOTIFICATION_PATH_SUFFIX = "NotificacionPago";
+
+	/** The reversal window of the public documentation: the day of the transaction until 20:00, Ecuador time. UNVERIFIED live. */
+	static final String REVERSAL_CUTOFF = "20:00";
+	static final String REVERSAL_ZONE = "America/Guayaquil";
 
 	private static final int MAX_REFERENCE_CHARS = 100;
 	private static final String DEFAULT_REFERENCE = "Pago";
@@ -77,9 +83,11 @@ public class PayphoneGatewayAdapter implements PaymentGatewayAdapter {
 	/**
 	 * What Payphone declares, and ONLY what the code does today: payment links (limits from the properties, TTL 1 to
 	 * 24 hours), the status lookup by client reference and the external notification (only approvals are notified, and the
-	 * notification URL ends in {@value #NOTIFICATION_PATH_SUFFIX}). REVERSAL is not declared until the refunds task implements
-	 * it (a merchant must never see it as available), and Payphone has no bank catalog. Currency USD; the smallest payable amount is one cent and no maximum is
-	 * enforced here (the tenant limits apply on top).
+	 * notification URL ends in {@value #NOTIFICATION_PATH_SUFFIX}) and the reversal (T35a): the whole amount only ({@code partial}
+	 * false: the public documentation names no partial reversal), only the same day as the transaction and until 20:00 Ecuador time
+	 * ({@code sameDayOnly}, {@code cutoffLocalTime}, {@code zone}). The reversal is UNVERIFIED against the real service until a live
+	 * check is made: it is declared from the public documentation and tested only against a fake server. Payphone has no bank catalog.
+	 * Currency USD; the smallest payable amount is one cent and no maximum is enforced here (the tenant limits apply on top).
 	 */
 	@Override
 	public GatewayCapabilities capabilities() {
@@ -89,7 +97,26 @@ public class PayphoneGatewayAdapter implements PaymentGatewayAdapter {
 				.support(Capability.STATUS_QUERY, Map.of("maxPerMinute", properties.statusPerMinute()))
 				.support(Capability.EXTERNAL_NOTIFICATION,
 						Map.of("approvalsOnly", true, "pathSuffix", NOTIFICATION_PATH_SUFFIX))
+				.support(Capability.REVERSAL, Map.of("partial", false, "sameDayOnly", true, "cutoffLocalTime",
+						REVERSAL_CUTOFF, "zone", REVERSAL_ZONE))
 				.minAmount(new BigDecimal("0.01")).build();
+	}
+
+	/**
+	 * Reverses the sale through {@code POST /api/Reverse/Client} with the stored short client reference and the tenant's own token
+	 * (the shared code only calls this when the tenant's effective capabilities include REVERSAL and has already refused partial
+	 * amounts and a closed window). A payment without a client reference cannot be located by Payphone: NOT_SUPPORTED, nothing sent.
+	 * A refusal of the provider (HTTP 4xx, {@code false}, an {@code errorCode}) is REJECTED and final; 429, timeouts, 5xx and unreadable
+	 * answers throw {@link PayphoneException} (transient: the job retries). UNVERIFIED against the real service.
+	 */
+	@Override
+	public ReversalResult reverse(ReversalRequest request) {
+		if (request.gatewayClientRef() == null) {
+			return ReversalResult.notSupported();
+		}
+		PayphoneCredentials credentials = PayphoneCredentials.parse(request.credentials());
+		return api.reverseByClientRef(credentials.token(), request.gatewayClientRef()) ? ReversalResult.completed()
+				: ReversalResult.rejected();
 	}
 
 	/**

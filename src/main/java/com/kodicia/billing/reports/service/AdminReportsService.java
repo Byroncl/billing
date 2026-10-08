@@ -157,7 +157,8 @@ public class AdminReportsService {
 	private static TenantLimitsAlert alert(LimitUsageRow r) {
 		return new TenantLimitsAlert(r.tenantPublicId(), r.tenantName(),
 				ReportsService.countUsage(r.countLimit(), r.usedCount()),
-				ReportsService.amountUsage(r.amountLimit(), r.usedAmount() == null ? ZERO_MONEY : r.usedAmount()));
+				ReportsService.amountUsage(r.amountLimit(), r.usedAmount() == null ? ZERO_MONEY : r.usedAmount(),
+						r.refundedAmount() == null ? ZERO_MONEY : r.refundedAmount()));
 	}
 
 	private static BigDecimal highestPercent(TenantLimitsAlert a) {

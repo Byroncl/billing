@@ -28,7 +28,9 @@ public record ByTenantResponse(
 			@Schema(description = "Transactions of the tenant in the period, in any status.", example = "9") long totalCount,
 			@Schema(description = "Sum in USD of the approved transactions (the ranking key).", example = "120.00") BigDecimal approvedAmount,
 			@Schema(description = "approved / (approved + declined + failed) by count; null when no settled "
-					+ "transaction.", nullable = true, example = "0.8000") BigDecimal approvalRate) {
+					+ "transaction.", nullable = true, example = "0.8000") BigDecimal approvalRate,
+			@Schema(description = "USD refunded by COMPLETED refunds out of the tenant's transactions of the period (by the period of the "
+					+ "ORIGINAL transaction).", example = "10.00") BigDecimal refundedAmount) {
 
 		static TenantRanking from(TenantSummary t) {
 			Summary s = t.summary();
@@ -36,7 +38,7 @@ public record ByTenantResponse(
 					StatusTotalResponse.from(s.pending()), StatusTotalResponse.from(s.approved()),
 					StatusTotalResponse.from(s.declined()), StatusTotalResponse.from(s.failed()),
 					StatusTotalResponse.from(s.canceled()), StatusTotalResponse.from(s.expired()), s.totalCount(),
-					s.approvedAmount(), s.approvalRate());
+					s.approvedAmount(), s.approvalRate(), s.refundedAmount());
 		}
 	}
 

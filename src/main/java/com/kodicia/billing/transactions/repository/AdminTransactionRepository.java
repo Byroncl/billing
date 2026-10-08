@@ -32,7 +32,7 @@ public class AdminTransactionRepository {
 
 	private static final String SELECT = "select t.id, t.publicId, cs.publicId, tn.publicId, tn.name, tn.slug, t.externalId, "
 			+ "t.amount, t.description, g.code, t.status, t.gatewayReference, "
-			+ "case when t.paymentUrl is null then 0 else 1 end, t.createdAt, t.updatedAt";
+			+ "case when t.paymentUrl is null then 0 else 1 end, t.createdAt, t.updatedAt, t.refundedAmount";
 	private static final String FROM = " from Transaction t join Tenant tn on tn.id = t.tenantId "
 			+ "join TenantGateway tg on tg.id = t.tenantGatewayId join tg.gateway g "
 			+ "join CheckoutSession cs on cs.id = t.checkoutSessionId";
@@ -111,6 +111,6 @@ public class AdminTransactionRepository {
 	private static AdminTransactionRow row(Object[] r) {
 		return new AdminTransactionRow((Long) r[0], (UUID) r[1], (UUID) r[2], (UUID) r[3], (String) r[4], (String) r[5],
 				(String) r[6], (BigDecimal) r[7], (String) r[8], (String) r[9], (TransactionStatus) r[10], (String) r[11],
-				((Number) r[12]).intValue() == 1, (Instant) r[13], (Instant) r[14]);
+				((Number) r[12]).intValue() == 1, (Instant) r[13], (Instant) r[14], (BigDecimal) r[15]);
 	}
 }

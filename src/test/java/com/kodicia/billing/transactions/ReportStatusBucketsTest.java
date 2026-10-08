@@ -123,7 +123,7 @@ public class ReportStatusBucketsTest extends AdminReportsTestSupport {
 		List<String> names = new ArrayList<>();
 		merchantJson(w.m(), "/summary" + FEB).propertyNames().forEach(names::add);
 		assertThat(names).containsExactly("from", "to", "pending", "approved", "declined", "failed", "canceled",
-				"expired", "totalCount", "approvedAmount", "approvalRate", "averageApprovedTicket");
+				"expired", "totalCount", "approvedAmount", "approvalRate", "averageApprovedTicket", "refundedAmount");
 	}
 
 	@Test
@@ -200,7 +200,7 @@ public class ReportStatusBucketsTest extends AdminReportsTestSupport {
 		List<String> names = new ArrayList<>();
 		platform.propertyNames().forEach(names::add);
 		assertThat(names).containsExactly("from", "to", "pending", "approved", "declined", "failed", "canceled",
-				"expired", "totalCount", "approvedAmount", "approvalRate", "averageApprovedTicket");
+				"expired", "totalCount", "approvedAmount", "approvalRate", "averageApprovedTicket", "refundedAmount");
 	}
 
 	@Test
@@ -238,7 +238,7 @@ public class ReportStatusBucketsTest extends AdminReportsTestSupport {
 		List<String> names = new ArrayList<>();
 		mercury.propertyNames().forEach(names::add);
 		assertThat(names).containsExactly("tenantPublicId", "tenantName", "tenantSlug", "pending", "approved",
-				"declined", "failed", "canceled", "expired", "totalCount", "approvedAmount", "approvalRate");
+				"declined", "failed", "canceled", "expired", "totalCount", "approvedAmount", "approvalRate", "refundedAmount");
 	}
 
 	@Test

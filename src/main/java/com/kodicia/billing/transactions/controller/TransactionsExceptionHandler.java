@@ -7,6 +7,9 @@ import com.kodicia.billing.transactions.domain.GatewayUnavailableException;
 import com.kodicia.billing.transactions.domain.IdempotencyKeyInProgressException;
 import com.kodicia.billing.transactions.domain.IdempotencyKeyReusedException;
 import com.kodicia.billing.transactions.domain.InvalidIdempotencyKeyException;
+import com.kodicia.billing.transactions.domain.InvalidRefundAmountException;
+import com.kodicia.billing.transactions.domain.RefundNotFoundException;
+import com.kodicia.billing.transactions.domain.RefundRefusedException;
 import com.kodicia.billing.transactions.domain.InvalidMetadataException;
 import com.kodicia.billing.transactions.domain.LimitExceededException;
 import com.kodicia.billing.transactions.domain.PaymentLinkUnavailableException;
@@ -25,7 +28,8 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 @RestControllerAdvice
 public class TransactionsExceptionHandler {
 
-	@ExceptionHandler({ CheckoutSessionNotFoundException.class, TransactionNotFoundException.class })
+	@ExceptionHandler({ CheckoutSessionNotFoundException.class, TransactionNotFoundException.class,
+			RefundNotFoundException.class })
 	ProblemDetail handleNotFound(RuntimeException ex) {
 		return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, ex.getMessage());
 	}
@@ -46,6 +50,18 @@ public class TransactionsExceptionHandler {
 	 */
 	@ExceptionHandler(CapabilityUnavailableException.class)
 	ProblemDetail handleCapabilityUnavailable(CapabilityUnavailableException ex) {
+		return ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_ENTITY, ex.getMessage());
+	}
+
+	/** A refund the state of the payment or of the gateway does not allow: 409 with the fixed sentence of the refusal. */
+	@ExceptionHandler(RefundRefusedException.class)
+	ProblemDetail handleRefundRefused(RefundRefusedException ex) {
+		return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
+	}
+
+	/** A refund amount that is not positive or has more than 2 decimals: 422 with a fixed sentence. */
+	@ExceptionHandler(InvalidRefundAmountException.class)
+	ProblemDetail handleInvalidRefundAmount(InvalidRefundAmountException ex) {
 		return ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_ENTITY, ex.getMessage());
 	}
 

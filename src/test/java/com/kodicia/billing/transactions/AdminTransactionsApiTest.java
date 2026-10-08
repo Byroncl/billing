@@ -35,7 +35,7 @@ public class AdminTransactionsApiTest extends ViewsTestSupport {
 	static final Instant T0 = Instant.parse("2026-01-10T10:00:00Z");
 	static final List<String> ITEM_FIELDS = List.of("publicId", "checkoutSessionPublicId", "tenantPublicId", "tenantName",
 			"tenantSlug", "externalId", "amount", "currency", "description", "gatewayCode", "status", "gatewayReference",
-			"hasPaymentLink", "createdAt", "updatedAt");
+			"hasPaymentLink", "createdAt", "updatedAt", "refundedAmount");
 
 	@Autowired
 	AdminTokens admin;

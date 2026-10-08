@@ -7,6 +7,8 @@ import com.kodicia.billing.transactions.repository.TransactionRepository;
 import com.kodicia.billing.transactions.service.ChargeJobHandler;
 import com.kodicia.billing.transactions.service.LinkInitiationJobHandler;
 import com.kodicia.billing.transactions.service.PaymentVerifyJobHandler;
+import com.kodicia.billing.transactions.service.RefundJobHandler;
+import com.kodicia.billing.transactions.webhook.RefundWebhookJobHandler;
 import com.kodicia.billing.transactions.webhook.WebhookJobHandler;
 import java.time.Clock;
 import java.time.Duration;
@@ -34,7 +36,7 @@ public class OutboxOpsService {
 
 	/** The job types the platform runs, in the order the summary lists them. */
 	public static final List<String> KNOWN_TYPES = List.of(ChargeJobHandler.TYPE, PaymentVerifyJobHandler.TYPE,
-			LinkInitiationJobHandler.TYPE, WebhookJobHandler.TYPE);
+			LinkInitiationJobHandler.TYPE, WebhookJobHandler.TYPE, RefundJobHandler.TYPE, RefundWebhookJobHandler.TYPE);
 
 	/**
 	 * The job types whose work only makes sense while the transaction is in flight: once it is final a retry could never be

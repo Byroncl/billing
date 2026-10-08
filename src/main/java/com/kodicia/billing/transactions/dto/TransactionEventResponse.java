@@ -20,13 +20,16 @@ public record TransactionEventResponse(
 		@Schema(description = "What happened: CREATED, LINK_QUEUED, LINK_CREATED, LINK_FAILED, APPROVED, DECLINED, CANCELED, "
 				+ "EXPIRED or FAILED, or PROVIDER_NOTIFIED: the provider notified a hint and the backend is checking, a status-neutral event "
 				+ "(`fromStatus` equals `toStatus`, `providerStatus` is the fixed code the provider sent or null, source NOTIFICATION; the check "
-				+ "then applies its own result).", example = "APPROVED") EventType eventType,
+				+ "then applies its own result), or REFUND_REQUESTED, REFUND_COMPLETED or REFUND_FAILED: the history of a refund, also "
+				+ "status-neutral (a refund never changes the transaction status).", example = "APPROVED") EventType eventType,
 		@Schema(description = "Why, when there is a fixed reason: PROVIDER_APPROVED, PROVIDER_DECLINED, PROVIDER_CANCELED, "
-				+ "PROVIDER_FAILED, LINK_TTL_ELAPSED, LINK_CREATION_FAILED, ATTEMPTS_EXHAUSTED or PROVIDER_UNREACHABLE; "
-				+ "null otherwise.", nullable = true, example = "PROVIDER_APPROVED") ReasonCode reasonCode,
+				+ "PROVIDER_FAILED, LINK_TTL_ELAPSED, LINK_CREATION_FAILED, ATTEMPTS_EXHAUSTED or PROVIDER_UNREACHABLE; for the "
+				+ "refund events REFUND_CUSTOMER_REQUEST, REFUND_DUPLICATE, REFUND_FRAUD, REFUND_OTHER (the requester's reason), "
+				+ "REFUND_PROVIDER_CONFIRMED, REFUND_NOT_SUPPORTED, REFUND_WINDOW_CLOSED, REFUND_PROVIDER_REJECTED (plus "
+				+ "ATTEMPTS_EXHAUSTED and PROVIDER_UNREACHABLE); null otherwise.", nullable = true, example = "PROVIDER_APPROVED") ReasonCode reasonCode,
 		@Schema(description = "What recorded the change: WIDGET (the customer's own request), WORKER (background job), "
-				+ "PROVIDER_QUERY (on-demand status check), NOTIFICATION (provider notification) or SYSTEM (platform "
-				+ "safety nets).", example = "WORKER") Source source,
+				+ "PROVIDER_QUERY (on-demand status check), NOTIFICATION (provider notification), SYSTEM (platform "
+				+ "safety nets) or API (a refund request made through the API).", example = "WORKER") Source source,
 		@Schema(description = "The provider's own short status code when it gave one (for example `3`); null otherwise.",
 				nullable = true, example = "3") String providerStatus,
 		@Schema(description = "When the change happened (ISO-8601, UTC).", example = "2026-02-10T15:00:20Z") Instant occurredAt) {

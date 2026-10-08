@@ -122,6 +122,21 @@ groups:
           description: "FAILED share of settled transactions (24 h window) is {{ $value | humanizePercentage }} (minimum volume 10)."
           runbook: "Inspect recent FAILED transactions and provider errors; check the gateway credentials and status."
 
+      # Runbook (T35a): a refund FAILED, so a customer was NOT given the money back. The counter has one series per final status
+      # (completed, failed) and no tenant or refund id, so find the refund through the data: the admin outbox view (type REFUND,
+      # filter by status) and the transaction timeline (REFUND_FAILED, whose reason code says why: PROVIDER_REJECTED, WINDOW_CLOSED,
+      # PROVIDER_UNREACHABLE, ATTEMPTS_EXHAUSTED, NOT_SUPPORTED). A WINDOW_CLOSED or PROVIDER_REJECTED refund must be made by hand in
+      # the provider's portal; the Payphone reversal is UNVERIFIED against the real service, so a burst of PROVIDER_REJECTED may mean
+      # the adapter's assumptions are wrong rather than the payments.
+      - alert: KodiciaRefundFailed
+        expr: sum(increase(kodicia_refunds_total{status="failed"}[15m])) > 0
+        for: 0m
+        labels: {severity: warning}
+        annotations:
+          summary: "A refund failed"
+          description: "{{ $value | printf \"%.0f\" }} refund(s) failed in the last 15 minutes: the customer was not given the money back."
+          runbook: "Find the refund in the admin outbox view (type REFUND) and the REFUND_FAILED timeline event; refund by hand in the provider portal when it was WINDOW_CLOSED or PROVIDER_REJECTED."
+
   - name: kodicia-http-and-resources
     rules:
       # Runbook: server errors above 2% of requests. Find the failing routes in the HTTP panel (URI templates only), then

@@ -29,6 +29,7 @@ public record AdminTransactionDetailResponse(
 		@Schema(description = "Whether a payment link was created for the customer. The link is never returned.", example = "true") boolean hasPaymentLink,
 		@Schema(description = "When the transaction was created (ISO-8601, UTC).", example = "2026-02-10T15:00:00Z") Instant createdAt,
 		@Schema(description = "When it last changed (ISO-8601, UTC).", example = "2026-02-10T15:00:20Z") Instant updatedAt,
+		@Schema(description = "USD already given back by COMPLETED refunds, 2 decimals (the transaction status does not change).", example = "10.00") BigDecimal refundedAmount,
 		@Schema(description = "The status timeline, oldest first (ordered by `occurredAt`, then by recording order). The same "
 				+ "entries the merchant sees.") List<TransactionEventResponse> events) {
 
@@ -36,7 +37,7 @@ public record AdminTransactionDetailResponse(
 		AdminTransactionResponse i = AdminTransactionResponse.from(r);
 		return new AdminTransactionDetailResponse(i.publicId(), i.checkoutSessionPublicId(), i.tenantPublicId(),
 				i.tenantName(), i.tenantSlug(), i.externalId(), i.amount(), i.currency(), i.description(), i.gatewayCode(),
-				i.status(), i.gatewayReference(), i.hasPaymentLink(), i.createdAt(), i.updatedAt(),
+				i.status(), i.gatewayReference(), i.hasPaymentLink(), i.createdAt(), i.updatedAt(), i.refundedAmount(),
 				events.stream().map(TransactionEventResponse::from).toList());
 	}
 }

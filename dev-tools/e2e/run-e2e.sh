@@ -34,9 +34,14 @@ node "$E2E_DIR/driver.mjs" --phase 2 || rc2=$?
 rc3=0
 bash "$E2E_DIR/scenario10-support-tools.sh" || rc3=$?
 
-if [[ $rc1 == 0 && $rc2 == 0 && $rc3 == 0 ]]; then
-  echo "E2E: all 10 scenarios passed"
+# Scenario 11 (bash and curl, T35a: refunds) runs after scenario 10 with the same needs (platform login, one or two keys). It always
+# runs too; an e2e run after 19:55 Ecuador time can only check the closed-window refusal (the scenario says so).
+rc4=0
+bash "$E2E_DIR/scenario11-refunds.sh" || rc4=$?
+
+if [[ $rc1 == 0 && $rc2 == 0 && $rc3 == 0 && $rc4 == 0 ]]; then
+  echo "E2E: all 11 scenarios passed"
   exit 0
 fi
-echo "E2E: FAILED (phase 1 exit code $rc1, phase 2 exit code $rc2, scenario 10 exit code $rc3)"
+echo "E2E: FAILED (phase 1 exit code $rc1, phase 2 exit code $rc2, scenario 10 exit code $rc3, scenario 11 exit code $rc4)"
 exit 1

@@ -13,11 +13,13 @@ import org.springframework.stereotype.Component;
 public class HookMeters implements MeterBinder {
 
 	static final List<String> PROVIDERS = List.of("payphone");
-	static final List<String> OPERATIONS = List.of("create_link", "lookup_sale");
+	static final List<String> OPERATIONS = List.of("create_link", "lookup_sale", "reverse");
 	static final List<String> OUTCOMES = List.of(ProviderOutcome.OK, ProviderOutcome.HTTP_4XX, ProviderOutcome.HTTP_5XX,
 			ProviderOutcome.TIMEOUT, ProviderOutcome.RATE_LIMITED, ProviderOutcome.ERROR);
 	static final List<String> WEBHOOK_RESULTS = List.of("ok", "http_error", "timeout", "blocked_address",
 			"connection_error", "skipped");
+	/** The final statuses of a refund, lower case (the hook is {@code KodiciaMetrics.refundSettled}). */
+	static final List<String> REFUND_STATUSES = List.of("completed", "failed");
 	static final List<String> LOGIN_KINDS = List.of("platform", "tenant");
 	/** The names of {@code AdminAction} (a test keeps the two in step). */
 	static final List<String> ADMIN_ACTIONS = List.of("OUTBOX_RETRY", "OUTBOX_CANCEL", "WEBHOOK_REDELIVER");
@@ -33,6 +35,9 @@ public class HookMeters implements MeterBinder {
 		}
 		for (String result : WEBHOOK_RESULTS) {
 			KodiciaMetrics.counter(registry, KodiciaMetrics.WEBHOOK_DELIVERIES, "result", result);
+		}
+		for (String status : REFUND_STATUSES) {
+			KodiciaMetrics.counter(registry, KodiciaMetrics.REFUNDS, "status", status);
 		}
 		for (String kind : LOGIN_KINDS) {
 			KodiciaMetrics.counter(registry, KodiciaMetrics.LOGIN_FAILURES, "kind", kind);

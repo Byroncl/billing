@@ -39,7 +39,7 @@ public class AdminOutboxController {
 	}
 
 	@GetMapping("/summary")
-	@Operation(summary = "Outbox summary", description = "How many jobs exist per type (CHARGE, VERIFY, INITIATE_LINK, WEBHOOK) and "
+	@Operation(summary = "Outbox summary", description = "How many jobs exist per type (CHARGE, VERIFY, INITIATE_LINK, WEBHOOK, REFUND, REFUND_WEBHOOK) and "
 			+ "status (PENDING, PROCESSING, DONE, SKIPPED, DEAD), how late the oldest due PENDING job of each type is "
 			+ "(`oldestDueAgeSeconds`, null when none is due) and the total of DEAD jobs, the ones that need a decision. Takes no "
 			+ "parameters and costs a fixed number of database statements.")
@@ -52,12 +52,12 @@ public class AdminOutboxController {
 			+ "and tenant (`tenantPublicId`, `tenantName`, `tenantSlug`). The payload and internal ids are never returned and "
 			+ "`lastError` is a fixed reason text. Filters are optional and combine with AND: `type`, `status`, `olderThan` (jobs "
 			+ "whose next attempt was due at least that many minutes ago: for PENDING jobs how late they are, for DEAD jobs how long "
-			+ "ago they last ran) and `transactionPublicId` (an unknown transaction simply matches nothing). Sort by `createdAt`, "
+			+ "ago they last ran) and `transactionPublicId` (an unknown transaction simply matches nothing; the REFUND and REFUND_WEBHOOK jobs belong to the transaction of their refund). Sort by `createdAt`, "
 			+ "`updatedAt`, `nextAttemptAt`, `attempts`, `status` or `type`, `asc` or `desc` (default `createdAt,desc`); size 1 to "
 			+ "100 (default 20). Invalid input answers 400. A page costs a fixed number of database statements whatever the number "
 			+ "of jobs, tenants or transactions.")
 	public PageResponse<OutboxJobResponse> list(
-			@Parameter(description = "Job type: CHARGE, VERIFY, INITIATE_LINK or WEBHOOK (exact, upper case).")
+			@Parameter(description = "Job type: CHARGE, VERIFY, INITIATE_LINK, WEBHOOK, REFUND or REFUND_WEBHOOK (exact, upper case).")
 			@RequestParam(required = false) String type,
 			@Parameter(description = "Job status: PENDING, PROCESSING, DONE, SKIPPED or DEAD.")
 			@RequestParam(required = false) OutboxStatus status,

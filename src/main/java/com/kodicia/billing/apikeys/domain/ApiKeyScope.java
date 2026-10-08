@@ -16,7 +16,11 @@ public enum ApiKeyScope {
 	CONFIGURATIONS_READ("configurations:read"),
 	CONFIGURATIONS_WRITE("configurations:write"),
 	/** Ask for the webhook of one of the tenant's final transactions to be delivered again (T38b). Never granted to older keys. */
-	WEBHOOKS_WRITE("webhooks:write");
+	WEBHOOKS_WRITE("webhooks:write"),
+	/** Ask for a refund of one of the tenant's approved transactions (T35a). Never granted to older keys. */
+	REFUNDS_WRITE("refunds:write"),
+	/** Read the tenant's refunds (T35a). Never granted to older keys. */
+	REFUNDS_READ("refunds:read");
 
 	private final String value;
 

@@ -140,3 +140,38 @@ tests:
       - eval_time: 10m
         alertname: KodiciaLoginLockoutSpike
         exp_alerts: []
+
+  # A failed refund (T35a) fires at once and resolves 15 minutes after the last failure; completed refunds never fire it.
+  - interval: 15s
+    input_series:
+      - series: 'kodicia_refunds_total{job="kodicia-billing",status="failed"}'
+        values: '0x8 1x200'
+      - series: 'kodicia_refunds_total{job="kodicia-billing",status="completed"}'
+        values: '0+1x40 40x168'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: KodiciaRefundFailed
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: KodiciaRefundFailed
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "A refund failed"
+              description: "1 refund(s) failed in the last 15 minutes: the customer was not given the money back."
+              runbook: "Find the refund in the admin outbox view (type REFUND) and the REFUND_FAILED timeline event; refund by hand in the provider portal when it was WINDOW_CLOSED or PROVIDER_REJECTED."
+      - eval_time: 40m
+        alertname: KodiciaRefundFailed
+        exp_alerts: []
+
+  # Only completed refunds: nothing fires.
+  - interval: 15s
+    input_series:
+      - series: 'kodicia_refunds_total{job="kodicia-billing",status="failed"}'
+        values: '0x100'
+      - series: 'kodicia_refunds_total{job="kodicia-billing",status="completed"}'
+        values: '0+1x100'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: KodiciaRefundFailed
+        exp_alerts: []

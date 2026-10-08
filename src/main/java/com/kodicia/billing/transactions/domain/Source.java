@@ -12,5 +12,7 @@ public enum Source {
 	/** A provider notification (a hint, never applied as is): its own history event, and the result of the check it made due. */
 	NOTIFICATION,
 	/** The platform itself: job exhaustion and safety nets, reconciliation. */
-	SYSTEM
+	SYSTEM,
+	/** A request made through the API by a merchant API key or by platform staff (refund requests). */
+	API
 }

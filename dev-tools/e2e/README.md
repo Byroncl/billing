@@ -26,7 +26,7 @@ Container names: `kodicia-e2e-db`, `kodicia-e2e-app`, `kodicia-e2e-payphone-fake
 ```
 bash dev-tools/e2e/up.sh        # check ports, generate .env.e2e, build, start, wait until healthy
 bash dev-tools/e2e/seed.sh      # tenant, settings, API key, PAYPHONE gateway (fake credentials), .session.json
-bash dev-tools/e2e/run-e2e.sh   # 10 scenarios (1 to 9 node, 10 bash), PASS/FAIL per line, exit code 1 on any FAIL (about 3 min; recreates the app container once)
+bash dev-tools/e2e/run-e2e.sh   # 11 scenarios (1 to 9 node, 10 and 11 bash), PASS/FAIL per line, exit code 1 on any FAIL (about 3 min; recreates the app container once)
 bash dev-tools/e2e/demo.sh      # optional: serve the widget demo page and print api-base, public key and a fresh token
 bash dev-tools/e2e/down.sh      # stop the demo, remove containers, network, volume and generated files
 ```
@@ -135,6 +135,23 @@ header must be sent) and a stub window.
    To point the script at another throwaway stack set `E2E_PROJECT`, `E2E_COMPOSE_FILE`, `E2E_ENV_FILE`, `E2E_APP_PORT` and
    `E2E_FAKE_PORT` (the defaults are this harness).
 
+11. EXTRA, refunds (T35a), `scenario11-refunds.sh` (bash and curl only, run by `run-e2e.sh` after scenario 10; it creates its own
+   two tenants, three keys (one with `refunds:write` and `refunds:read`, one "old" key with every scope that existed before refunds,
+   one for the other tenant) and two paid transactions). It checks: a partial refund is refused (409: the Payphone adapter only
+   reverses the whole payment); the full refund answers 202 `REQUESTED`, the `REFUND` job calls the fake's
+   `POST /api/Reverse/Client` and the refund becomes `COMPLETED` while the transaction stays `APPROVED` with `refundedAmount` and
+   `refundableAmount`; the replay with the same `Idempotency-Key` answers the same refund with `Idempotent-Replayed: true`, the
+   same key with another body is 422, a second refund is 409 (nothing left); the timeline shows `REFUND_REQUESTED` and
+   `REFUND_COMPLETED`; a refund of a sale the fake then cancels ends `FAILED` with `PROVIDER_REJECTED` and gives its amount back;
+   the old key is 403 on write and read, another tenant's key is 404, a malformed body or key is 400/422; the limits report shows the
+   refunded amount, a net used amount and the monthly count NOT given back; the admin outbox view lists the `REFUND` job and the
+   `REFUND_WEBHOOK` job under their transaction and tenant (through the refund) and the webhook job records `BLOCKED_ADDRESS`
+   (the SSRF guard blocks the tenant's loopback URL, so the signed delivery itself is not observable here). Not exercised live:
+   a closed window (the fake does not simulate the Payphone same-day-until-20:00 cutoff and the stack has no controllable clock; the
+   committed tests cover it with a hand-driven clock). Run after 19:55 Ecuador time the window is really closed: the scenario then
+   only checks that refusal (409) and says so. The Payphone reversal is UNVERIFIED against the real service; the fake follows only the
+   public documentation (`POST /api/Reverse/Client`, success is the bare JSON `true`, failures are `{message, errorCode}`).
+
 ### E2E rate limits (T36a/T36b) in the stack
 
 The e2e application runs with the limiter ON and its DEFAULT limits (nothing is relaxed in `docker-compose.e2e.yml`, see the
@@ -154,8 +171,10 @@ their defaults. The `app` container receives only the variables listed in the fi
 `POST /api/Links` (Bearer required, validates the amounts in cents, `currency`, `clientTransactionId` at most 15 characters,
 `storeId`, `reference` at most 100, `expireIn`; answers the JSON string `"https://payp.page.link/e2e-<ref>"`; a duplicate
 reference answers 400 with `{message, errorCode, errors[]}`), `GET /api/Sale/client/{ref}` (404 before the link, then
-`statusCode` 1 pending, 3 approved, 2 canceled). Control: `POST /fake/approve/{ref}`, `/fake/cancel/{ref}`, `/fake/pending/{ref}`,
-`/fake/reset`, `GET /fake/links` (refs, no tokens). Flags: `--port N`, `--rate N` (429 beyond N calls per minute, counted
+`statusCode` 1 pending, 3 approved, 2 canceled), `POST /api/Reverse/Client` (T35a: Bearer required, body `{clientId}`; reverses an
+approved sale once and answers the bare `true`, otherwise 400 `{message, errorCode}`; UNVERIFIED against the real service, no
+same-day window). Control: `POST /fake/approve/{ref}`, `/fake/cancel/{ref}`, `/fake/pending/{ref}`,
+`/fake/reset`, `GET /fake/links` (refs, status and whether it was reversed, no tokens). Flags: `--port N`, `--rate N` (429 beyond N calls per minute, counted
 separately for links and status queries; add it to the `command` in the compose file to try it). It never logs the Bearer token
 or any body.
 

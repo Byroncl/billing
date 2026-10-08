@@ -92,7 +92,9 @@ public class GatewayCapabilitiesSyncTest extends TransactionsTestSupport {
 		assertThat(stored.capabilities()).contains(declared("PAYPHONE"));
 		assertThat(stored.getCapabilitiesSyncedAt()).isAfter(before);
 		assertThat(stored.capabilities().orElseThrow().supports(Capability.LINK_PAYMENT)).isTrue();
-		assertThat(stored.capabilities().orElseThrow().supports(Capability.REVERSAL)).isFalse();
+		// T35a: Payphone declares its same-day reversal; what it does not do (bank catalog) is still absent.
+		assertThat(stored.capabilities().orElseThrow().supports(Capability.REVERSAL)).isTrue();
+		assertThat(stored.capabilities().orElseThrow().supports(Capability.BANK_CATALOG)).isFalse();
 	}
 
 	@Test
@@ -131,7 +133,14 @@ public class GatewayCapabilitiesSyncTest extends TransactionsTestSupport {
 		Map<String, Object> notification = new LinkedHashMap<>();
 		notification.put("pathSuffix", "NotificacionPago");
 		notification.put("approvalsOnly", true);
+		// T35a: and the same-day reversal (reversed key order again).
+		Map<String, Object> reversal = new LinkedHashMap<>();
+		reversal.put("zone", "America/Guayaquil");
+		reversal.put("sameDayOnly", true);
+		reversal.put("partial", false);
+		reversal.put("cutoffLocalTime", "20:00");
 		Map<String, Object> supported = new LinkedHashMap<>();
+		supported.put("REVERSAL", reversal);
 		supported.put("EXTERNAL_NOTIFICATION", notification);
 		supported.put("STATUS_QUERY", status);
 		supported.put("LINK_PAYMENT", link);

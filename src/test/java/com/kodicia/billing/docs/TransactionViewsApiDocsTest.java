@@ -106,7 +106,7 @@ class TransactionViewsApiDocsTest {
 		List<String> item = names(adminSchemas.at("/AdminTransactionResponse/properties"));
 		assertThat(item).containsExactlyInAnyOrder("publicId", "checkoutSessionPublicId", "tenantPublicId", "tenantName",
 				"tenantSlug", "externalId", "amount", "currency", "description", "gatewayCode", "status", "gatewayReference",
-				"hasPaymentLink", "createdAt", "updatedAt");
+				"hasPaymentLink", "createdAt", "updatedAt", "refundedAmount");
 		List<String> detail = names(adminSchemas.at("/AdminTransactionDetailResponse/properties"));
 		assertThat(detail).containsAll(item).contains("events").hasSize(item.size() + 1);
 		for (String schema : List.of("AdminTransactionResponse", "AdminTransactionDetailResponse")) {
