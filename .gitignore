@@ -44,6 +44,12 @@ application-*-local.properties
 *.p12
 *.jks
 
+### Dev-only e2e harness: generated throwaway files (dev-tools/e2e) ###
+dev-tools/e2e/.env.e2e
+dev-tools/e2e/.session.json
+dev-tools/e2e/.demo.pid
+dev-tools/e2e/.tmp-*
+
 ### Logs ###
 *.log
 logs/

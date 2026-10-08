@@ -1,0 +1,160 @@
+# Dev-only end-to-end harness
+
+Runs the REAL application (built from the repository `Dockerfile`) against a FAKE Payphone, and drives the whole payment
+flow with the widget core (`../kodicia-widget/src/core.js`). Nothing here is part of the production image
+(`dev-tools` and `docker-compose.e2e.yml` are in `.dockerignore`), nothing calls the real Payphone, and every secret is
+throwaway.
+
+## What is where
+
+| Path | Purpose |
+|---|---|
+| `docker-compose.e2e.yml` (repository ROOT, not in this folder) | Compose project `kodicia-e2e`: `db`, `payphone-fake`, `app` on network `kodicia-e2e-net`, volume `kodicia-e2e-pgdata`. |
+| `dev-tools/e2e/FakePayphone.java` | The fake Payphone (JDK only, run by the `payphone-fake` container with `java FakePayphone.java`). |
+| `up.sh`, `seed.sh`, `run-e2e.sh`, `demo.sh`, `down.sh` | The sequence (see below). |
+| `seed-real.sh` | For YOU only: seeds your own stack against the real Payphone. The harness never runs it. |
+| `driver.mjs`, `jsonx.mjs`, `lib.sh` | The scenario driver (node), a tiny JSON helper (no `jq` needed) and shared shell helpers. |
+| `.env.e2e`, `.session.json`, `.demo.pid` | Generated, mode 600, git-ignored, deleted by `down.sh`. |
+
+Ports, all on `127.0.0.1` only: database `5434`, application `8082`, fake Payphone `8090`, demo page `8099`.
+Container names: `kodicia-e2e-db`, `kodicia-e2e-app`, `kodicia-e2e-payphone-fake`. The application image is tagged
+`kodicia-e2e-app:local` (your `kodicia-billing-app:local` is never touched). Your own stack (`kodicia-billing`, ports
+5433/8080) is not used or affected.
+
+## Sequence
+
+```
+bash dev-tools/e2e/up.sh        # check ports, generate .env.e2e, build, start, wait until healthy
+bash dev-tools/e2e/seed.sh      # tenant, settings, API key, PAYPHONE gateway (fake credentials), .session.json
+bash dev-tools/e2e/run-e2e.sh   # 7 scenarios, PASS/FAIL per line, exit code 1 on any FAIL (about 45 s)
+bash dev-tools/e2e/demo.sh      # optional: serve the widget demo page and print api-base, public key and a fresh token
+bash dev-tools/e2e/down.sh      # stop the demo, remove containers, network, volume and generated files
+```
+
+Every script can be run from any directory. Every compose call is `docker compose -p kodicia-e2e -f docker-compose.e2e.yml
+--env-file dev-tools/e2e/.env.e2e ...`: the `--env-file` is mandatory so the repository's real `.env` is never read.
+If you run compose by hand, always pass it (and never run `docker compose config` without `-q`, it prints resolved values).
+
+### What each script does
+
+- `up.sh`: checks with `ss` that 5434, 8082 and 8090 are free (8099 only warns), generates `.env.e2e` with `openssl rand`
+  (database password, `GATEWAY_CREDENTIALS_KEY`, `JWT_SECRET`, platform admin `admin@e2e.test` plus a random password),
+  builds the image, starts the stack and waits (bounded) for the three healthchecks. It prints no value.
+- `seed.sh`: through the real admin API (curl to `127.0.0.1:8082`): platform login, tenant, settings (`allowedOrigins`
+  `http://localhost:8099`, webhook URL `https://127.0.0.1:9/e2e-webhook` and a webhook secret), API key with scopes
+  `transactions:create` and `transactions:read`, catalog gateway `PAYPHONE`, enabled for the tenant with the obviously
+  fake credentials `{"token":"e2e-token","storeId":"e2e-store"}`. Writes `.session.json` (secret key, public key,
+  tenant id, api base). The webhook URL exists only so the `WEBHOOK` outbox job is created at final status: the
+  application's SSRF guard blocks loopback addresses, so nothing is ever sent.
+- `run-e2e.sh`: runs `driver.mjs`.
+- `demo.sh`: starts the JDK's `jwebserver` on `127.0.0.1:8099` serving the widget project (`WIDGET_DIR`, default
+  `../kodicia-widget`), creates one fresh checkout session and prints ONLY the demo URL, api-base, public key and the
+  one-time token to paste into the page. Run it again for another token. Against the fake, open the payment URL that the
+  widget shows only to see it is `https://payp.page.link/e2e-...`, which does not resolve: to "pay", approve it in the
+  fake with `curl -X POST http://127.0.0.1:8090/fake/approve/<ref>` (list refs with `GET /fake/links`) or cancel with
+  `/fake/cancel/<ref>`.
+- `down.sh`: stops the demo server (by PID file, only if it is really a `jwebserver`), `docker compose ... down -v`,
+  deletes the generated files, then verifies that no container, network or volume named `kodicia-e2e*` remains. The built
+  image `kodicia-e2e-app:local` (and the pulled base images) are left; it tells you how to remove the image.
+
+## The scenarios (`driver.mjs`)
+
+The driver uses the widget core with a real HTTP client (Node's `http` module, because a browser-like `Origin: http://localhost:8099`
+header must be sent) and a stub window.
+
+1. Happy path: create a session with the secret key, the widget core opens the (stub) window, pays, receives a
+   `payp.page.link` URL, the fake approves after 3 s, the core reaches APPROVED by polling; the merchant API shows the
+   transaction APPROVED and the timeline `CREATED > LINK_CREATED > APPROVED`; a `WEBHOOK` outbox job exists for it (read-only
+   `psql` count inside the `db` container, joined through `transactions.public_id`); the fake received the tenant's
+   `storeId`.
+2. Cancel path: ends CANCELED (widget, merchant API and timeline).
+3. Wrong public key, a garbage token and a missing public key give the same generic 401 (identical bodies); a foreign
+   `Origin` gives 403 without `Access-Control-Allow-Origin`; the allowed origin gets 200 and its own origin echoed.
+4. Queue path: a burst of five pays on five fresh sessions. The e2e stack gives one link slot every 5 s, so four or five
+   widgets show `queued` with a shrinking `queue.position`, then `awaiting` (link ready), then APPROVED.
+5. Idempotent create-session replay: same `Idempotency-Key` and body twice returns the same token with
+   `Idempotent-Replayed: true`; a different body answers 422.
+6. CORS preflight: `OPTIONS` with the allowed origin answers 204 with `Access-Control-Allow-Origin` and
+   `X-Public-Key` in `Access-Control-Allow-Headers`. Note: a preflight carries no token, so the backend cannot know the
+   tenant: ANY well-formed origin is echoed (only a malformed one, such as `null`, gets no CORS headers). The real origin
+   check is the 403 of the actual request (scenario 3).
+7. EXTRA, notification hint: rotates the notification key through the admin API, posts a forged Payphone-style
+   notification to the public endpoint, and checks the event `PROVIDER_NOTIFIED` and that the payment is APPROVED a moment
+   later without anyone polling `/result`. The compose file sets `KODICIA_PUBLIC_BASE_URL=https://e2e.invalid` only so the
+   admin view shows the notification URL (the host is never called, the driver posts to `127.0.0.1`).
+
+### E2E tuning (in `docker-compose.e2e.yml`)
+
+`KODICIA_GATEWAYS_PAYPHONE_LINKS_PER_MINUTE=12` (one link slot every 5 s, so a burst queues visibly and drains in about 25 s),
+`KODICIA_GATEWAYS_PAYPHONE_BASE_URL=http://payphone-fake:8090`, `KODICIA_GATEWAYS_PAYPHONE_LINK_HOSTS=payp.page.link`,
+`DOCS_ENABLED=false`, `KODICIA_PUBLIC_BASE_URL=https://e2e.invalid`. `status-per-minute` (25) and `max-queue-wait` (120 s) stay at
+their defaults. The `app` container receives only the variables listed in the file (there is no `env_file`).
+
+### The fake Payphone
+
+`POST /api/Links` (Bearer required, validates the amounts in cents, `currency`, `clientTransactionId` at most 15 characters,
+`storeId`, `reference` at most 100, `expireIn`; answers the JSON string `"https://payp.page.link/e2e-<ref>"`; a duplicate
+reference answers 400 with `{message, errorCode, errors[]}`), `GET /api/Sale/client/{ref}` (404 before the link, then
+`statusCode` 1 pending, 3 approved, 2 canceled). Control: `POST /fake/approve/{ref}`, `/fake/cancel/{ref}`, `/fake/pending/{ref}`,
+`/fake/reset`, `GET /fake/links` (refs, no tokens). Flags: `--port N`, `--rate N` (429 beyond N calls per minute, counted
+separately for links and status queries; add it to the `command` in the compose file to try it). It never logs the Bearer token
+or any body.
+
+## What is NOT verified
+
+- The real Payphone: whether `Sale/client` answers for a payment made through a link, what it returns before the customer
+  pays, the real error shapes, rate limits and the external notification. The fake only mirrors what the adapter parses.
+- The browser DOM layer of the widget (rendering, focus, popup behavior): the driver uses the DOM-free core with a stub window.
+  Check the demo page manually in a browser.
+- A real TLS webhook delivery (the SSRF guard blocks the loopback URL on purpose).
+
+## Run it against REAL Payphone
+
+For YOU, with your own credentials. Nothing in this harness ever runs it.
+
+1. Rebuild and restart your own stack to the CURRENT code first (`docker compose up -d --build`, your `kodicia-billing`
+   project). Flyway will apply migrations V14 to V21 to your database: V14 admin report indexes, V15 public key of the API keys,
+   V16 Payphone link columns (short client reference, payment link), V17 idempotency scoped per API key, V18 transaction
+   statuses and the events table, V19 gateway capabilities, V20 link queue and status budget state, V21 gateway notification
+   key. Back up the database first if it holds data you care about. `kodicia.public-base-url` is NOT needed for this test; the
+   real notification URL (register it in the Payphone portal) is a separate optional step described in `odd/HANDOFF.md`
+   ("Payphone external notification (T29)").
+2. Make sure a platform admin exists (the `PLATFORM_ADMIN_EMAIL` / `PLATFORM_ADMIN_PASSWORD` bootstrap, see `odd/HANDOFF.md`).
+3. Export the values in YOUR shell (never put them in a file of this repository; the script never reads a `.env`):
+
+   ```
+   export TOKEN_PAYPHONE=...        STORE_ID_PAYPHONE=...
+   export ADMIN_EMAIL=...           ADMIN_PASSWORD=...
+   export API_BASE=http://127.0.0.1:8080
+   bash dev-tools/e2e/seed-real.sh
+   ```
+
+   It fails with a message naming any missing variable (never a value). It creates a tenant with a unique suffix, sets
+   `allowedOrigins` to `http://localhost:8099`, creates an API key, creates the `PAYPHONE` catalog gateway if missing
+   (a 409 is tolerated), enables it with your credentials, writes `.session.json` and creates one session of `DEMO_AMOUNT`
+   (default `0.01` USD). It prints the api-base, public key and one-time token.
+4. `bash dev-tools/e2e/demo.sh` (use `DEMO_AMOUNT=0.01` to keep it a 1-cent payment) serves the page and prints a fresh
+   token each time. Open `http://localhost:8099/demo/index.html`, paste api-base, public key and token, press Pay, complete
+   the 1-cent payment in the Payphone window (or cancel it) and watch the result.
+5. Afterwards stop the demo server with `bash dev-tools/e2e/down.sh` (it only removes the `kodicia-e2e` project, which does not exist
+   in this case, plus the generated files and the demo server) and review the transaction timeline through the merchant API.
+
+## Safety notes
+
+- All e2e secrets are random and throwaway, created by `up.sh` into `.env.e2e` (mode 600, git-ignored) and deleted by `down.sh`.
+  The only credentials in committed files are the obviously fake `e2e-token` / `e2e-store`.
+- Never use your real `.env` with the e2e compose file; always keep `--env-file dev-tools/e2e/.env.e2e`.
+- `seed-real.sh` puts your Payphone token into the real application's encrypted store only; it is not written to any file here.
+  `.session.json` after `seed-real.sh` holds that tenant's API secret key (mode 600, git-ignored): delete it when done.
+- The fake container mounts only `FakePayphone.java`, read-only; the generated files never enter a container.
+
+## Troubleshooting
+
+- A port is busy: `up.sh` names it. Is a previous run still up? `bash dev-tools/e2e/down.sh`. Otherwise free the port.
+- The first build is slow: the Dockerfile downloads the Maven dependencies inside the build. Later builds are cached.
+- Application logs: `docker logs kodicia-e2e-app` (they contain no secrets by design); fake logs: `docker logs kodicia-e2e-payphone-fake`
+  (method, path, status only).
+- `up.sh` says a container is `unhealthy`: read the last log lines it prints. A common cause is a stale `.env.e2e` with an old
+  database volume: run `down.sh`, then `up.sh`.
+- A scenario fails: run it again; if it still fails, read `docker logs kodicia-e2e-app` and `GET http://127.0.0.1:8090/fake/links`.
+- `jwebserver` not found: set `JAVA_HOME` to a JDK 18+ (the script also looks in `~/.local/jdk/jdk-21*`).

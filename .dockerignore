@@ -24,6 +24,10 @@ HELP.md
 *.ipr
 .sts4-cache
 
+# Dev-only e2e harness (never part of the image)
+dev-tools
+docker-compose.e2e.yml
+
 # Docker files themselves
 docker
 docker-compose.yml
