@@ -144,7 +144,8 @@ public class Transaction {
 	public Optional<TransactionEvent> transitionTo(EventType type, ReasonCode reason, Source source,
 			String providerStatus, String reference, Instant now) {
 		TransactionStatus from = this.status;
-		if (!from.canTransitionTo(type.toStatus())) {
+		// A status-neutral event (PROVIDER_NOTIFIED) is not a transition: it is written by the recorder alone and never moves anything.
+		if (!type.changesStatus() || !from.canTransitionTo(type.toStatus())) {
 			return Optional.empty();
 		}
 		this.status = type.toStatus();

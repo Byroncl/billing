@@ -44,6 +44,19 @@ public class TransactionRecorder {
 	}
 
 	/**
+	 * Records that the provider notified us about {@code transaction} ({@link EventType#PROVIDER_NOTIFIED}): a STATUS-NEUTRAL event
+	 * whose from and to status are the transaction's current one. It is not a transition: the status, the version and the webhook
+	 * are untouched, only the history row is written (in the caller's database transaction).
+	 *
+	 * @param providerStatus the provider's own fixed short code ("2" or "3" for Payphone), or null; anything else is dropped
+	 */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public void recordNotified(Transaction transaction, Source source, String providerStatus) {
+		events.save(TransactionEvent.notified(transaction.getId(), transaction.getStatus(), source, providerStatus,
+				clock.instant()));
+	}
+
+	/**
 	 * Moves the transaction to the status {@code type} leads to, when the transition table allows it, and writes the event
 	 * (and the webhook job when the new status is final) in the caller's database transaction.
 	 *

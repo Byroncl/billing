@@ -127,7 +127,12 @@ public class GatewayCapabilitiesSyncTest extends TransactionsTestSupport {
 		link.put("linksPerMinute", mine.intParameter(Capability.LINK_PAYMENT, "linksPerMinute").orElseThrow() + 0L);
 		Map<String, Object> status = new LinkedHashMap<>();
 		status.put("maxPerMinute", mine.intParameter(Capability.STATUS_QUERY, "maxPerMinute").orElseThrow() + 0.0d);
+		// T29: Payphone also declares the external notification (reversed key order here too).
+		Map<String, Object> notification = new LinkedHashMap<>();
+		notification.put("pathSuffix", "NotificacionPago");
+		notification.put("approvalsOnly", true);
 		Map<String, Object> supported = new LinkedHashMap<>();
+		supported.put("EXTERNAL_NOTIFICATION", notification);
 		supported.put("STATUS_QUERY", status);
 		supported.put("LINK_PAYMENT", link);
 		Map<String, Object> variant = new LinkedHashMap<>();

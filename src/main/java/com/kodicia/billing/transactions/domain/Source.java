@@ -9,7 +9,7 @@ public enum Source {
 	WORKER,
 	/** An on-demand status query to the provider (the widget polling the result). */
 	PROVIDER_QUERY,
-	/** A notification from the provider (not used until the notification endpoint exists). */
+	/** A provider notification (a hint, never applied as is): its own history event, and the result of the check it made due. */
 	NOTIFICATION,
 	/** The platform itself: job exhaustion and safety nets, reconciliation. */
 	SYSTEM

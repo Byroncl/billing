@@ -1,7 +1,8 @@
 package com.kodicia.billing.transactions.domain;
 
 /**
- * What happened in one history event. Each type leads to exactly ONE status ({@link #toStatus()}), so the status a
+ * What happened in one history event. Each type except the status-neutral {@link #PROVIDER_NOTIFIED} leads to exactly ONE
+ * status ({@link #toStatus()}), so the status a
  * transition produces and the event that records it can never disagree: the recorder derives the target status from the
  * type. {@link #LINK_FAILED} and {@link #FAILED} both lead to FAILED: the first is a payment link that could not be created,
  * the second any other technical failure. A deadline hit on a link that was never created is a {@link #LINK_FAILED}.
@@ -20,7 +21,14 @@ public enum EventType {
 	DECLINED(TransactionStatus.DECLINED),
 	CANCELED(TransactionStatus.CANCELED),
 	EXPIRED(TransactionStatus.EXPIRED),
-	FAILED(TransactionStatus.FAILED);
+	FAILED(TransactionStatus.FAILED),
+	/**
+	 * The provider told us something about the payment (for Payphone: a notification) and we are going to check it. A STATUS-NEUTRAL
+	 * event: it leads to no status ({@link #toStatus()} is null, {@link #changesStatus()} is false), it is never a transition and the
+	 * transition table does not know it. Only the recorder writes it, with the status the transaction has at that moment as both its
+	 * from and its to status.
+	 */
+	PROVIDER_NOTIFIED(null);
 
 	private final TransactionStatus toStatus;
 
@@ -28,9 +36,14 @@ public enum EventType {
 		this.toStatus = toStatus;
 	}
 
-	/** The status a transaction has after this event. */
+	/** The status a transaction has after this event; null for the status-neutral {@link #PROVIDER_NOTIFIED}. */
 	public TransactionStatus toStatus() {
 		return toStatus;
+	}
+
+	/** False only for the status-neutral {@link #PROVIDER_NOTIFIED}: every other type moves the transaction to {@link #toStatus()}. */
+	public boolean changesStatus() {
+		return toStatus != null;
 	}
 
 	/** The usual event type for reaching {@code status} (FAILED maps to {@link #FAILED}, not {@link #LINK_FAILED}). */

@@ -66,11 +66,11 @@ public class TransactionEvent {
 	protected TransactionEvent() {
 	}
 
-	private TransactionEvent(Long transactionId, TransactionStatus fromStatus, EventType eventType, ReasonCode reasonCode,
-			Source source, String providerStatus, Instant occurredAt) {
+	private TransactionEvent(Long transactionId, TransactionStatus fromStatus, TransactionStatus toStatus,
+			EventType eventType, ReasonCode reasonCode, Source source, String providerStatus, Instant occurredAt) {
 		this.transactionId = transactionId;
 		this.fromStatus = fromStatus;
-		this.toStatus = eventType.toStatus();
+		this.toStatus = toStatus;
 		this.eventType = eventType;
 		this.reasonCode = reasonCode;
 		this.source = source;
@@ -80,13 +80,25 @@ public class TransactionEvent {
 
 	/** The creation event: no previous status, leads to PENDING. */
 	public static TransactionEvent created(Long transactionId, Source source, Instant occurredAt) {
-		return new TransactionEvent(transactionId, null, EventType.CREATED, null, source, null, occurredAt);
+		return new TransactionEvent(transactionId, null, EventType.CREATED.toStatus(), EventType.CREATED, null, source, null,
+				occurredAt);
 	}
 
 	/** A status change from {@code from}; the target status is the one {@code type} leads to. */
 	public static TransactionEvent record(Long transactionId, TransactionStatus from, EventType type, ReasonCode reason,
 			Source source, String providerStatus, Instant occurredAt) {
-		return new TransactionEvent(transactionId, from, type, reason, source, providerStatus, occurredAt);
+		return new TransactionEvent(transactionId, from, type.toStatus(), type, reason, source, providerStatus, occurredAt);
+	}
+
+	/**
+	 * The status-neutral {@link EventType#PROVIDER_NOTIFIED}: the provider said something about the payment while the transaction
+	 * was in {@code status}, and nothing changed (that status is both the from and the to status). The provider status is kept
+	 * only when it is a short fixed code.
+	 */
+	public static TransactionEvent notified(Long transactionId, TransactionStatus status, Source source,
+			String providerStatus, Instant occurredAt) {
+		return new TransactionEvent(transactionId, status, status, EventType.PROVIDER_NOTIFIED, null, source, providerStatus,
+				occurredAt);
 	}
 
 	/** The short code itself, or null when it is absent or is not a short fixed code (free text must never be stored). */

@@ -32,6 +32,8 @@ import org.springframework.stereotype.Component;
 public class PayphoneGatewayAdapter implements PaymentGatewayAdapter {
 
 	public static final String CODE = "PAYPHONE";
+	/** The last path segment of the notification URL: Payphone requires the method to be named {@code NotificacionPago}. */
+	public static final String NOTIFICATION_PATH_SUFFIX = "NotificacionPago";
 
 	private static final int MAX_REFERENCE_CHARS = 100;
 	private static final String DEFAULT_REFERENCE = "Pago";
@@ -74,9 +76,9 @@ public class PayphoneGatewayAdapter implements PaymentGatewayAdapter {
 
 	/**
 	 * What Payphone declares, and ONLY what the code does today: payment links (limits from the properties, TTL 1 to
-	 * 24 hours) and the status lookup by client reference. REVERSAL is not declared until the refunds task implements
-	 * it (a merchant must never see it as available), EXTERNAL_NOTIFICATION not until the notification endpoint exists,
-	 * and Payphone has no bank catalog. Currency USD; the smallest payable amount is one cent and no maximum is
+	 * 24 hours), the status lookup by client reference and the external notification (only approvals are notified, and the
+	 * notification URL ends in {@value #NOTIFICATION_PATH_SUFFIX}). REVERSAL is not declared until the refunds task implements
+	 * it (a merchant must never see it as available), and Payphone has no bank catalog. Currency USD; the smallest payable amount is one cent and no maximum is
 	 * enforced here (the tenant limits apply on top).
 	 */
 	@Override
@@ -85,6 +87,8 @@ public class PayphoneGatewayAdapter implements PaymentGatewayAdapter {
 				.support(Capability.LINK_PAYMENT, Map.of("linksPerMinute", properties.linksPerMinute(), "ttlHoursMin",
 						PayphoneProperties.MIN_LINK_TTL_HOURS, "ttlHoursMax", PayphoneProperties.MAX_LINK_TTL_HOURS))
 				.support(Capability.STATUS_QUERY, Map.of("maxPerMinute", properties.statusPerMinute()))
+				.support(Capability.EXTERNAL_NOTIFICATION,
+						Map.of("approvalsOnly", true, "pathSuffix", NOTIFICATION_PATH_SUFFIX))
 				.minAmount(new BigDecimal("0.01")).build();
 	}
 

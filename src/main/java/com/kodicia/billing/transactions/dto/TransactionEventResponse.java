@@ -18,7 +18,9 @@ public record TransactionEventResponse(
 				example = "AWAITING_PAYMENT") TransactionStatus fromStatus,
 		@Schema(description = "Status after the change.", example = "APPROVED") TransactionStatus toStatus,
 		@Schema(description = "What happened: CREATED, LINK_QUEUED, LINK_CREATED, LINK_FAILED, APPROVED, DECLINED, CANCELED, "
-				+ "EXPIRED or FAILED.", example = "APPROVED") EventType eventType,
+				+ "EXPIRED or FAILED, or PROVIDER_NOTIFIED: the provider notified a hint and the backend is checking, a status-neutral event "
+				+ "(`fromStatus` equals `toStatus`, `providerStatus` is the fixed code the provider sent or null, source NOTIFICATION; the check "
+				+ "then applies its own result).", example = "APPROVED") EventType eventType,
 		@Schema(description = "Why, when there is a fixed reason: PROVIDER_APPROVED, PROVIDER_DECLINED, PROVIDER_CANCELED, "
 				+ "PROVIDER_FAILED, LINK_TTL_ELAPSED, LINK_CREATION_FAILED, ATTEMPTS_EXHAUSTED or PROVIDER_UNREACHABLE; "
 				+ "null otherwise.", nullable = true, example = "PROVIDER_APPROVED") ReasonCode reasonCode,

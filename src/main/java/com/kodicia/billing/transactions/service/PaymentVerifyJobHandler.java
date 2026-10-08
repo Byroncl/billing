@@ -37,6 +37,12 @@ public class PaymentVerifyJobHandler implements OutboxJobHandler {
 
 	public static final String TYPE = "VERIFY";
 
+	/**
+	 * The fixed reason {@link ProviderHints} stores in the {@code last_error} of a job it made due because the provider notified a hint:
+	 * the next run applies its answer with the source NOTIFICATION. The next outcome of the job replaces it.
+	 */
+	public static final String NOTIFIED_REASON = "Provider notified";
+
 	/** First check after the pay. */
 	public static final Duration FIRST_DELAY = Duration.ofSeconds(5);
 	/** Extra time after the link expiry during which a late approval is still honoured. */
@@ -120,7 +126,10 @@ public class PaymentVerifyJobHandler implements OutboxJobHandler {
 		LinkPaymentVerifier.Admission admission = LinkPaymentVerifier.Result.BUDGET_RESERVED.reason()
 				.equals(job.getLastError()) ? LinkPaymentVerifier.Admission.WORKER_PROMISED
 						: LinkPaymentVerifier.Admission.WORKER;
-		LinkPaymentVerifier.Outcome outcome = verifier.check(transaction, gateway, Source.WORKER, admission, maxWait);
+		// A job that a provider notification made due (ProviderHints marks it with a fixed reason, never with payload data) applies its
+		// answer with the source NOTIFICATION: the status still comes only from this server-to-server query, the source says what triggered it.
+		Source source = NOTIFIED_REASON.equals(job.getLastError()) ? Source.NOTIFICATION : Source.WORKER;
+		LinkPaymentVerifier.Outcome outcome = verifier.check(transaction, gateway, source, admission, maxWait);
 		return switch (outcome.result()) {
 			case SETTLED -> JobOutcome.done();
 			// Waiting for a token, or for the provider to calm down, is not a failed attempt: the job keeps its place in the

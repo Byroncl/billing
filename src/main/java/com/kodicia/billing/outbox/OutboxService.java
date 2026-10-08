@@ -98,6 +98,43 @@ public class OutboxService {
 		return true;
 	}
 
+	/** What {@link #makeDueNow} found and did. */
+	public enum DueResult {
+		/** The pending job was later and now runs at once. */
+		MADE_DUE,
+		/** The pending job was already due: it runs at the next poll anyway. */
+		ALREADY_DUE,
+		/** The job is claimed or finished: nothing was touched. */
+		NOT_PENDING,
+		/** The job waits for the reason the caller asked to respect: nothing was touched. */
+		KEPT,
+		/** There is no job of that type for the aggregate. */
+		ABSENT
+	}
+
+	/**
+	 * Makes the pending job of (type, aggregate) due now and stores the fixed {@code reason} in its {@code lastError} (a marker the
+	 * handler can read). Joins the caller's transaction. A job that is claimed or finished is left alone, and so is a pending job
+	 * whose {@code lastError} equals {@code keepWhenReason} (for example one that was promised a rate budget slot for later: running it
+	 * earlier would bypass the budget). A concurrent claim by a worker surfaces as an optimistic locking failure to the caller.
+	 */
+	@Transactional
+	public DueResult makeDueNow(String type, Long aggregateId, String reason, String keepWhenReason) {
+		OutboxJob job = jobs.findByTypeAndAggregateId(type, aggregateId).orElse(null);
+		if (job == null) {
+			return DueResult.ABSENT;
+		}
+		if (job.getStatus() != OutboxStatus.PENDING) {
+			return DueResult.NOT_PENDING;
+		}
+		if (keepWhenReason != null && keepWhenReason.equals(job.getLastError())) {
+			return DueResult.KEPT;
+		}
+		boolean moved = job.dueNow(clock.instant(), reason);
+		jobs.saveAndFlush(job);
+		return moved ? DueResult.MADE_DUE : DueResult.ALREADY_DUE;
+	}
+
 	/** Claims up to {@code batch-size} due jobs: locks them (skip locked), marks them PROCESSING and commits. */
 	@Transactional
 	public List<OutboxJob> claimDue() {

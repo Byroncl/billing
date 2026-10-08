@@ -9,12 +9,14 @@ import com.kodicia.billing.gateways.dto.GatewayPageRequests;
 import com.kodicia.billing.gateways.dto.ReplaceCredentialsRequest;
 import com.kodicia.billing.gateways.dto.TenantGatewayFilter;
 import com.kodicia.billing.gateways.dto.TenantGatewayResponse;
+import com.kodicia.billing.gateways.service.NotificationUrls;
 import com.kodicia.billing.gateways.usecase.CreateTenantGateway;
 import com.kodicia.billing.gateways.usecase.DisableTenantGateway;
 import com.kodicia.billing.gateways.usecase.EnableTenantGateway;
 import com.kodicia.billing.gateways.usecase.GetTenantGateway;
 import com.kodicia.billing.gateways.usecase.ListTenantGateways;
 import com.kodicia.billing.gateways.usecase.ReplaceTenantGatewayCredentials;
+import com.kodicia.billing.gateways.usecase.RotateNotificationKey;
 import com.kodicia.billing.shared.PageResponse;
 import jakarta.validation.Valid;
 import java.net.URI;
@@ -41,16 +43,21 @@ public class TenantGatewayController {
 	private final ReplaceTenantGatewayCredentials replaceCredentials;
 	private final EnableTenantGateway enableTenantGateway;
 	private final DisableTenantGateway disableTenantGateway;
+	private final RotateNotificationKey rotateNotificationKey;
+	private final NotificationUrls notificationUrls;
 
 	public TenantGatewayController(CreateTenantGateway createTenantGateway, GetTenantGateway getTenantGateway,
 			ListTenantGateways listTenantGateways, ReplaceTenantGatewayCredentials replaceCredentials,
-			EnableTenantGateway enableTenantGateway, DisableTenantGateway disableTenantGateway) {
+			EnableTenantGateway enableTenantGateway, DisableTenantGateway disableTenantGateway,
+			RotateNotificationKey rotateNotificationKey, NotificationUrls notificationUrls) {
 		this.createTenantGateway = createTenantGateway;
 		this.getTenantGateway = getTenantGateway;
 		this.listTenantGateways = listTenantGateways;
 		this.replaceCredentials = replaceCredentials;
 		this.enableTenantGateway = enableTenantGateway;
 		this.disableTenantGateway = disableTenantGateway;
+		this.rotateNotificationKey = rotateNotificationKey;
+		this.notificationUrls = notificationUrls;
 	}
 
 	@PostMapping
@@ -64,7 +71,7 @@ public class TenantGatewayController {
 				? createTenantGateway.execute(tenantPublicId, request.gatewayPublicId(), request.credentials())
 				: createTenantGateway.execute(tenantPublicId, request.gatewayPublicId(), request.credentials(),
 						request.disabledCapabilities());
-		TenantGatewayResponse body = TenantGatewayResponse.from(tenantPublicId, created);
+		TenantGatewayResponse body = view(tenantPublicId, created);
 		return ResponseEntity
 				.created(URI.create("/api/v1/tenants/" + tenantPublicId + "/gateways/" + body.publicId()))
 				.body(body);
@@ -73,7 +80,7 @@ public class TenantGatewayController {
 	@GetMapping("/{publicId}")
 	@Operation(summary = "Get a tenant gateway")
 	public TenantGatewayResponse get(@PathVariable UUID tenantPublicId, @PathVariable UUID publicId) {
-		return TenantGatewayResponse.from(tenantPublicId, getTenantGateway.execute(tenantPublicId, publicId));
+		return view(tenantPublicId, getTenantGateway.execute(tenantPublicId, publicId));
 	}
 
 	@GetMapping
@@ -86,7 +93,7 @@ public class TenantGatewayController {
 		var result = listTenantGateways.execute(tenantPublicId, new TenantGatewayFilter(enabled, gatewayCode),
 				GatewayPageRequests.tenant(page, size, sort));
 		return PageResponse.from(result,
-				result.getContent().stream().map(t -> TenantGatewayResponse.from(tenantPublicId, t)).toList());
+				result.getContent().stream().map(t -> view(tenantPublicId, t)).toList());
 	}
 
 	@PatchMapping("/{publicId}")
@@ -100,18 +107,35 @@ public class TenantGatewayController {
 				? replaceCredentials.execute(tenantPublicId, publicId, request.credentials())
 				: replaceCredentials.execute(tenantPublicId, publicId, request.credentials(),
 						request.disabledCapabilities());
-		return TenantGatewayResponse.from(tenantPublicId, updated);
+		return view(tenantPublicId, updated);
 	}
 
 	@PostMapping("/{publicId}/enable")
 	@Operation(summary = "Enable a tenant gateway")
 	public TenantGatewayResponse enable(@PathVariable UUID tenantPublicId, @PathVariable UUID publicId) {
-		return TenantGatewayResponse.from(tenantPublicId, enableTenantGateway.execute(tenantPublicId, publicId));
+		return view(tenantPublicId, enableTenantGateway.execute(tenantPublicId, publicId));
+	}
+
+	@PostMapping("/{publicId}/notification-key")
+	@Operation(summary = "Generate or rotate the notification key", description = "For a gateway whose provider notifies us of payments "
+			+ "(its adapter declares the external notification capability): generates the random key of the public notification URL, or "
+			+ "ROTATES it. The old key stops working immediately, so the new URL must be registered in the provider's portal. The response "
+			+ "is the tenant gateway view with `notificationUrl`, built from the property `kodicia.public-base-url` (an `https` address, no "
+			+ "default): while it is not configured the key is still generated but the URL is not shown and `notificationUrlHint` says what "
+			+ "is missing. The URL is an identifier, not a secret; it is never shown by the merchant API. 422 when the gateway sends no "
+			+ "notifications for this tenant (not declared by its adapter, or switched off in `disabledCapabilities`).")
+	public TenantGatewayResponse rotateNotificationKey(@PathVariable UUID tenantPublicId, @PathVariable UUID publicId) {
+		return view(tenantPublicId, rotateNotificationKey.execute(tenantPublicId, publicId));
 	}
 
 	@PostMapping("/{publicId}/disable")
 	@Operation(summary = "Disable a tenant gateway")
 	public TenantGatewayResponse disable(@PathVariable UUID tenantPublicId, @PathVariable UUID publicId) {
-		return TenantGatewayResponse.from(tenantPublicId, disableTenantGateway.execute(tenantPublicId, publicId));
+		return view(tenantPublicId, disableTenantGateway.execute(tenantPublicId, publicId));
+	}
+
+	/** The tenant gateway view with its notification URL (or the hint saying why there is none). */
+	private TenantGatewayResponse view(UUID tenantPublicId, TenantGateway tenantGateway) {
+		return TenantGatewayResponse.from(tenantPublicId, tenantGateway, notificationUrls.describe(tenantGateway));
 	}
 }

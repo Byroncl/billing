@@ -16,6 +16,8 @@ public interface TenantGatewayRepository
 
 	boolean existsByTenantIdAndGatewayId(Long tenantId, Long gatewayId);
 
+	Optional<TenantGateway> findByNotificationKey(String notificationKey);
+
 	/** The tenant's gateways that are enabled for it and active in the catalog, by gateway code (one query). */
 	@Query("select tg from TenantGateway tg join fetch tg.gateway g where tg.tenantId = :tenantId and tg.enabled = true "
 			+ "and g.active = true order by g.code")

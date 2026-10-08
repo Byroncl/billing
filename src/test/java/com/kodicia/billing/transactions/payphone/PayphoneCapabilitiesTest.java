@@ -13,8 +13,8 @@ import org.junit.jupiter.api.Test;
 
 /**
  * Payphone's capability document declares only what the code does today (verified: links, status lookup by client
- * reference). REVERSAL waits for the refunds task and EXTERNAL_NOTIFICATION for the notification endpoint, so a
- * merchant never sees either as available; BANK_CATALOG is not offered by Payphone at all.
+ * reference). REVERSAL waits for the refunds task, so a merchant never sees it as available; EXTERNAL_NOTIFICATION is declared
+ * since the notification endpoint exists (T29); BANK_CATALOG is not offered by Payphone at all.
  */
 class PayphoneCapabilitiesTest {
 
@@ -27,10 +27,14 @@ class PayphoneCapabilitiesTest {
 		GatewayCapabilities caps = adapter(new PayphoneProperties(null, 1, null, null)).capabilities();
 
 		assertThat(caps.version()).isEqualTo(1);
-		assertThat(caps.supported().keySet()).containsExactly(Capability.LINK_PAYMENT, Capability.STATUS_QUERY);
+		assertThat(caps.supported().keySet()).containsExactly(Capability.LINK_PAYMENT, Capability.STATUS_QUERY,
+				Capability.EXTERNAL_NOTIFICATION);
 		assertThat(caps.parameters(Capability.LINK_PAYMENT)).containsOnly(Map.entry("linksPerMinute", 25L),
 				Map.entry("ttlHoursMin", 1L), Map.entry("ttlHoursMax", 24L));
 		assertThat(caps.parameters(Capability.STATUS_QUERY)).containsOnly(Map.entry("maxPerMinute", 25L));
+		// T29: the notification endpoint exists; Payphone only notifies approvals and the path must end in NotificacionPago.
+		assertThat(caps.parameters(Capability.EXTERNAL_NOTIFICATION)).containsOnly(Map.entry("approvalsOnly", true),
+				Map.entry("pathSuffix", "NotificacionPago"));
 		assertThat(caps.currencies()).containsExactly("USD");
 		assertThat(caps.minAmount()).isEqualByComparingTo(new BigDecimal("0.01"));
 		assertThat(caps.maxAmount()).isNull();
@@ -42,7 +46,6 @@ class PayphoneCapabilitiesTest {
 
 		assertThat(caps.supports(Capability.REVERSAL)).isFalse();
 		assertThat(caps.supports(Capability.PARTIAL_REFUND)).isFalse();
-		assertThat(caps.supports(Capability.EXTERNAL_NOTIFICATION)).isFalse();
 		assertThat(caps.supports(Capability.BANK_CATALOG)).isFalse();
 		assertThat(caps.supports(Capability.DIRECT_CHARGE)).isFalse();
 	}

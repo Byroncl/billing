@@ -6,6 +6,7 @@ import com.kodicia.billing.gateways.domain.GatewayInactiveException;
 import com.kodicia.billing.gateways.domain.GatewayNotFoundException;
 import com.kodicia.billing.gateways.domain.InvalidDisabledCapabilitiesException;
 import com.kodicia.billing.gateways.domain.InvalidGatewayCredentialsException;
+import com.kodicia.billing.gateways.domain.NotificationUnsupportedException;
 import com.kodicia.billing.gateways.domain.ReadOnlyCapabilitiesException;
 import com.kodicia.billing.gateways.domain.TenantGatewayNotFoundException;
 import org.springframework.http.HttpStatus;
@@ -26,6 +27,12 @@ public class GatewaysExceptionHandler {
 	@ExceptionHandler({ InvalidDisabledCapabilitiesException.class, ReadOnlyCapabilitiesException.class })
 	ProblemDetail handleInvalidCapabilities(RuntimeException ex) {
 		return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, ex.getMessage());
+	}
+
+	/** Fixed sentence only: the gateway does not send notifications for this tenant. */
+	@ExceptionHandler(NotificationUnsupportedException.class)
+	ProblemDetail handleNotificationUnsupported(NotificationUnsupportedException ex) {
+		return ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_ENTITY, ex.getMessage());
 	}
 
 	@ExceptionHandler(InvalidGatewayCredentialsException.class)

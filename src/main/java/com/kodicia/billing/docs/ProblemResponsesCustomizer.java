@@ -94,6 +94,10 @@ class ProblemResponsesCustomizer implements OpenApiCustomizer {
 				codes.put("400", "Invalid request: blank or oversized email or password.");
 				codes.put("401", "Invalid credentials.");
 			}
+			// The provider notification endpoint answers its own documented JSON with HTTP 200 for every business outcome: no
+			// authentication or lookup problem exists there, only the shared database outage 503 added below.
+			case "webhooks" -> {
+			}
 			default -> {
 				codes.put("401", "Missing, invalid or expired access token, or its user is no longer active.");
 				codes.put("403", "The token is not a platform token.");
@@ -105,6 +109,9 @@ class ProblemResponsesCustomizer implements OpenApiCustomizer {
 				}
 				if (write) {
 					codes.put("409", "The resource is in a state that does not allow this operation or already exists.");
+				}
+				if (path.endsWith("/notification-key")) {
+					codes.put("422", "The gateway sends no notifications for this tenant (not supported by its adapter, or switched off).");
 				}
 			}
 		}

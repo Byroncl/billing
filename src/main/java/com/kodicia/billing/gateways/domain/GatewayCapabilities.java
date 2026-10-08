@@ -38,6 +38,9 @@ import tools.jackson.databind.json.JsonMapper;
  * {@code ttlHoursMax} (integers &gt;= 1, min &lt;= max);</li>
  * <li>{@link Capability#REVERSAL}: {@code partial} (boolean), {@code sameDayOnly} (boolean), {@code cutoffLocalTime}
  * ({@code HH:mm}, needs {@code zone}) and {@code zone} (an IANA zone id);</li>
+ * <li>{@link Capability#EXTERNAL_NOTIFICATION}: {@code approvalsOnly} (boolean: the provider notifies approved payments only) and
+ * {@code pathSuffix} (one URL path segment without slash, for example the method name the provider requires at the end of the
+ * notification URL);</li>
  * <li>every other capability, {@link Capability#BANK_CATALOG} included: no parameters.</li>
  * </ul>
  *
@@ -53,6 +56,7 @@ public record GatewayCapabilities(int version, Map<Capability, Map<String, Objec
 	public static final int CURRENT_VERSION = 1;
 
 	private static final Pattern CURRENCY = Pattern.compile("[A-Z]{3}");
+	private static final Pattern SEGMENT_PATTERN = Pattern.compile("[A-Za-z0-9_-]{1,64}");
 	private static final DateTimeFormatter CUTOFF = DateTimeFormatter.ofPattern("HH:mm");
 	private static final JsonMapper MAPPER = JsonMapper.builder().build();
 
@@ -65,7 +69,9 @@ public record GatewayCapabilities(int version, Map<Capability, Map<String, Objec
 		/** {@code HH:mm}. */
 		TIME,
 		/** IANA zone id. */
-		ZONE
+		ZONE,
+		/** One URL path segment: 1 to 64 letters, digits, {@code _} or {@code -} (no slash, dot, whitespace or escape). */
+		SEGMENT
 	}
 
 	private static final Map<Capability, Map<String, ParamType>> CONVENTIONS = conventions();
@@ -78,6 +84,7 @@ public record GatewayCapabilities(int version, Map<Capability, Map<String, Objec
 						ParamType.POSITIVE));
 		map.put(Capability.REVERSAL, Map.of("partial", ParamType.FLAG, "sameDayOnly", ParamType.FLAG,
 				"cutoffLocalTime", ParamType.TIME, "zone", ParamType.ZONE));
+		map.put(Capability.EXTERNAL_NOTIFICATION, Map.of("approvalsOnly", ParamType.FLAG, "pathSuffix", ParamType.SEGMENT));
 		return map;
 	}
 
@@ -267,6 +274,7 @@ public record GatewayCapabilities(int version, Map<Capability, Map<String, Objec
 			case FLAG -> value instanceof Boolean;
 			case TIME -> value instanceof String text && isCutoff(text);
 			case ZONE -> value instanceof String text && isZone(text);
+			case SEGMENT -> value instanceof String text && SEGMENT_PATTERN.matcher(text).matches();
 		};
 		if (!valid) {
 			throw new IllegalArgumentException(capability + "." + name + " is not a valid " + type.name().toLowerCase());

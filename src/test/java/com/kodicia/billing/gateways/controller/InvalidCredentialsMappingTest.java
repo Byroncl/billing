@@ -13,7 +13,9 @@ import com.kodicia.billing.gateways.usecase.DisableTenantGateway;
 import com.kodicia.billing.gateways.usecase.EnableTenantGateway;
 import com.kodicia.billing.gateways.usecase.GetTenantGateway;
 import com.kodicia.billing.gateways.usecase.ListTenantGateways;
+import com.kodicia.billing.gateways.service.NotificationUrls;
 import com.kodicia.billing.gateways.usecase.ReplaceTenantGatewayCredentials;
+import com.kodicia.billing.gateways.usecase.RotateNotificationKey;
 import com.kodicia.billing.shared.GlobalExceptionHandler;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -43,6 +45,10 @@ class InvalidCredentialsMappingTest {
 	EnableTenantGateway enableTenantGateway;
 	@MockitoBean
 	DisableTenantGateway disableTenantGateway;
+	@MockitoBean
+	RotateNotificationKey rotateNotificationKey;
+	@MockitoBean
+	NotificationUrls notificationUrls;
 
 	@Test
 	void invalidGatewayCredentialsAre400WithoutEchoingThem() throws Exception {

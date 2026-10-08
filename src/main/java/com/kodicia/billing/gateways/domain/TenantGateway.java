@@ -26,6 +26,9 @@ import org.hibernate.type.SqlTypes;
 @Table(name = "tenant_gateways")
 public class TenantGateway {
 
+	/** The column length of the notification key. */
+	public static final int MAX_NOTIFICATION_KEY_LENGTH = 64;
+
 	/** Internal surrogate key. Never exposed in the API. */
 	@Id
 	@GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -57,6 +60,13 @@ public class TenantGateway {
 	@JdbcTypeCode(SqlTypes.JSON)
 	@Column(name = "disabled_capabilities")
 	private List<String> disabledCapabilities;
+
+	/**
+	 * The random key in the public notification URL of a provider that calls us (null until generated). An identifier of this
+	 * tenant gateway, not proof of authenticity; unique, rotated by the platform API, never exposed by the merchant API.
+	 */
+	@Column(name = "notification_key", length = MAX_NOTIFICATION_KEY_LENGTH)
+	private String notificationKey;
 
 	@Column(name = "created_at", nullable = false, updatable = false)
 	private Instant createdAt;
@@ -146,6 +156,23 @@ public class TenantGateway {
 	 */
 	public Optional<GatewayCapabilities> effectiveCapabilities() {
 		return gateway.capabilities().map(document -> document.without(disabledCapabilities()));
+	}
+
+	/**
+	 * Sets the endpoint key (the first one or its replacement): the old key stops identifying this gateway at once. The caller
+	 * generates it ({@link com.kodicia.billing.gateways.service.NotificationKeys}); only its shape is checked here.
+	 */
+	public void rotateNotificationKey(String key) {
+		if (key == null || key.isBlank() || key.length() > MAX_NOTIFICATION_KEY_LENGTH) {
+			throw new IllegalArgumentException("Invalid notification key");
+		}
+		this.notificationKey = key;
+		touch();
+	}
+
+	/** Never printed by {@link #toString()}. */
+	public String getNotificationKey() {
+		return notificationKey;
 	}
 
 	public Long getId() {

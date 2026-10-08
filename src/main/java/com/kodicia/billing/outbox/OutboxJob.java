@@ -114,6 +114,24 @@ public class OutboxJob {
 		this.updatedAt = now;
 	}
 
+	/**
+	 * Makes a PENDING job due now: moves its next attempt to {@code now} when it was later (never later when it already was due) and
+	 * stores the fixed {@code reason} in {@code lastError}, which the handler may read as a marker for why it runs now. Not an
+	 * attempt: the attempts counter, the status and the deadline are unchanged. A claimed job is refused.
+	 *
+	 * @return true when the next attempt was moved, false when the job was already due
+	 */
+	public boolean dueNow(Instant now, String reason) {
+		require(OutboxStatus.PENDING);
+		boolean moved = nextAttemptAt.isAfter(now);
+		if (moved) {
+			this.nextAttemptAt = now;
+		}
+		this.lastError = truncate(reason);
+		this.updatedAt = now;
+		return moved;
+	}
+
 	/** PENDING -> PROCESSING. */
 	public void claim(Instant now) {
 		require(OutboxStatus.PENDING);
@@ -224,6 +242,7 @@ public class OutboxJob {
 		}
 		return reason.length() <= MAX_ERROR_LENGTH ? reason : reason.substring(0, MAX_ERROR_LENGTH);
 	}
+
 
 	public Long getId() {
 		return id;

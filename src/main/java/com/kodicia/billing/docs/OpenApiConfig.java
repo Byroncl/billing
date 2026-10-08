@@ -15,8 +15,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * One OpenAPI document per audience: admin (internal dashboard), auth (login), merchant (tenant backends) and widget
- * (checkout).
+ * One OpenAPI document per audience: admin (internal dashboard), auth (login), merchant (tenant backends), widget
+ * (checkout) and webhooks (the public endpoints payment providers call).
  */
 @Configuration(proxyBeanMethods = false)
 class OpenApiConfig {
@@ -58,6 +58,19 @@ class OpenApiConfig {
 				"Login endpoints (public, no token needed). A successful login returns a short-lived bearer token. "
 						+ "Platform tokens open the Admin API; tenant tokens are issued but nothing consumes them yet.",
 				new String[] { "/api/v1/auth/**" }, Map.of());
+	}
+
+	/** Public: the endpoints payment providers call (not merchants, not customers, not the dashboard). */
+	@Bean
+	GroupedOpenApi webhooksApi() {
+		return group("webhooks", "Webhooks API",
+				"Endpoints that payment providers call to notify us. They are **public and unauthenticated by the providers' own design** "
+						+ "(no token, header or signature exists), so everything they send is a **hint**, never trusted and never applied as is: the "
+						+ "backend only uses it to check that payment now, asking the provider itself with the tenant's own credentials. They are not "
+						+ "part of the merchant, widget or admin APIs and need no key or token. The URL of each tenant gateway, with its random key, is "
+						+ "shown by the Admin API (`notificationUrl`) once `kodicia.public-base-url` is configured; the user registers it in the "
+						+ "provider's portal. Polling stays as the fallback: notifications are not guaranteed.",
+				new String[] { "/api/v1/webhooks/**" }, Map.of());
 	}
 
 	@Bean

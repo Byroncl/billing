@@ -31,6 +31,12 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long>,
 	boolean existsByGatewayClientRef(String gatewayClientRef);
 
 	/**
+	 * The transaction of a tenant gateway by the short reference the provider knows it by (the reference is unique, the gateway
+	 * is part of the lookup so a key of one tenant can never reach the transaction of another).
+	 */
+	Optional<Transaction> findByTenantGatewayIdAndGatewayClientRef(Long tenantGatewayId, String gatewayClientRef);
+
+	/**
 	 * How many transactions of the gateway are ahead of a queued one: QUEUED, with an earlier slot or the same slot and a smaller
 	 * id (strict first come, first served). One count statement served by {@code idx_transactions_queue_position}.
 	 */

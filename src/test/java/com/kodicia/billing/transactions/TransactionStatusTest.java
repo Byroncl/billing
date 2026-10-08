@@ -83,7 +83,10 @@ class TransactionStatusTest {
 		assertThat(EventType.CANCELED.toStatus()).isEqualTo(CANCELED);
 		assertThat(EventType.EXPIRED.toStatus()).isEqualTo(EXPIRED);
 		assertThat(EventType.FAILED.toStatus()).isEqualTo(FAILED);
-		assertThat(EventType.values()).hasSize(9);
+		// T29 adds the status-neutral PROVIDER_NOTIFIED: the nine status-changing types above are unchanged.
+		assertThat(EventType.values()).hasSize(10);
+		assertThat(java.util.Arrays.stream(EventType.values()).filter(EventType::changesStatus)).hasSize(9);
+		assertThat(EventType.PROVIDER_NOTIFIED.toStatus()).isNull();
 		for (TransactionStatus s : TransactionStatus.values()) {
 			assertThat(EventType.forStatus(s).toStatus()).isEqualTo(s);
 		}
