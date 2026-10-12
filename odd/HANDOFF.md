@@ -445,6 +445,8 @@ Every admin endpoint now needs a permission. Part 1 of T40b: ONLY the enforcemen
 | `/api/v1/admin/crypto/reencrypt` , `/reencrypt/cancel` | POST | `crypto:rotate` |
 | `/api/v1/admin/transactions/{id}/webhooks` (delivery log) | GET | `ops:read` |
 | `/api/v1/admin/transactions/{id}/webhooks/redeliver` | POST | `ops:write` |
+| `/api/v1/admin/refunds/{id}/webhooks` (refund delivery log) | GET | `ops:read` |
+| `/api/v1/admin/refunds/{id}/webhooks/redeliver` | POST | `ops:write` |
 | `/api/v1/admin/ops/outbox/summary` , `/jobs` , `/jobs/{id}` | GET | `ops:read` |
 | `/api/v1/admin/ops/outbox/jobs/{id}/retry` , `/cancel` | POST | `ops:write` |
 | `/api/v1/admin/ops/audit` | GET | `audit:read` |
@@ -634,9 +636,9 @@ In-flight refunds (`REQUESTED`, `PROCESSING`) reserve their amount under the per
 ### Webhooks `refund.completed` and `refund.failed`
 
 - Enqueued by `RefundSettlement.afterSettled` in the SAME database transaction as the settlement, once (a result applied twice is refused by the entity, so it can never enqueue twice). No webhook for `REQUESTED` or `PROCESSING`.
-- **Design, no migration:** a new outbox job type `REFUND_WEBHOOK` whose aggregate id is the REFUND id (the existing `WEBHOOK` job's unique key is (type, transaction id), so a refund could not share it). `outbox_jobs.type` has no CHECK. Handler `RefundWebhookJobHandler`, enqueuer `RefundWebhookEnqueuer`; the shared delivery (tenant URL and secret, SSRF guard with the host resolved once and pinned, signature, headers, `Kodicia-Event-Id` stable per event, unsigned `Kodicia-Redelivery: true` from the second attempt) is `SignedWebhookPoster`, which `WebhookJobHandler` now uses too (its behaviour and constructor are unchanged).
+- **Design, no migration:** a new outbox job type `REFUND_WEBHOOK` whose aggregate id is the REFUND id (the existing `WEBHOOK` job's unique key is (type, transaction id), so a refund could not share it). `outbox_jobs.type` has no CHECK. Handler `RefundWebhookJobHandler`, enqueuer `RefundWebhookEnqueuer`; the shared delivery (tenant URL and secret, SSRF guard with the host resolved once and pinned, signature, headers, `Kodicia-Event-Id` stable per event, unsigned `Kodicia-Redelivery: true` once the delivery log shows an earlier attempt) is `SignedWebhookPoster`, which `WebhookJobHandler` now uses too (its behaviour and constructor are unchanged).
 - Body: `{"id": eventId, "type": "refund.completed", "createdAt": ..., "data": {"refundId", "transactionId", "amount" ("25.00"), "currency", "status", "failureCode" (null unless FAILED)}}`. Public ids and fixed codes only; no tenant, gateway, reference, metadata, URL or secret.
-- **Delivery log decision:** refund deliveries are NOT written to `webhook_deliveries` (T38): its `event_type` CHECK only allows `transaction.*` values and it has a foreign key to a transaction, so recording refund events would need a migration. Consequences: no per-attempt view for refund webhooks and no merchant or admin redelivery for them; the shared `kodicia_webhook_deliveries_total{result}` still counts them and the admin outbox views list the jobs (job `lastError` shows the fixed reason, for example `BLOCKED_ADDRESS`). If a delivery log for refunds is wanted, make `webhook_deliveries` generic (migration) as a follow-up.
+- **Delivery log decision (superseded by V32, see "Refund webhook delivery log" below):** at T35a refund deliveries were NOT written to `webhook_deliveries` (T38): its `event_type` CHECK only allows `transaction.*` values and it has a foreign key to a transaction. They now have their own table.
 - A dead refund webhook never changes the refund.
 
 ### Outbox ops fix
@@ -690,6 +692,18 @@ RED with stubs (controller and service skeletons that compile and answer placeho
 ### For the e2e writer
 
 Staff endpoints as above; a permission-limited user: create a platform user, assign `FINANCE` (`PUT /api/v1/platform-users/{id}/roles`, body `{"roleIds":["00000000-0000-4000-8000-00000000a003"]}`) for read and write, `SUPPORT` (`...a002`) or `READ_ONLY` (`...a004`) for read only, or a custom role with `refunds:read` or `refunds:write` through `POST /api/v1/admin/roles` (scope PLATFORM); log in as that user for the bearer. A tenant-scope token gets 403 without `requiredPermission`.
+
+### Refund webhook delivery log and redelivery (webhook-log-audit T1, migration V32)
+
+Refund webhooks (`REFUND_WEBHOOK` jobs) now have the support tooling the transaction webhooks have. Evidence: `odd/tasks/webhook-log-audit.md`. V31 belongs to another line of work; this is **V32** (`V32__refund_webhook_deliveries.sql`).
+
+- **Schema decision: a separate table `refund_webhook_deliveries`**, not an extension of `webhook_deliveries`. The V24 table has `transaction_id NOT NULL` with a foreign key and an `event_type` CHECK limited to `transaction.*`; generalizing it means rewriting constraints of a live table (valid on H2 and PostgreSQL) and a polymorphic nullable key pair, and touching the T38a code and tests. The new table has a real FK to `refunds` (`ON DELETE CASCADE`), `event_type` CHECK `refund.completed|refund.failed`, the same outcome list (`DeliveryOutcome`), the same closed column list (no URL, header, body, signature or secret) and the same retention (`kodicia.webhooks.deliveries-retention`, cleaned by the same `WebhookDeliveryCleanup`, which now purges both tables).
+- **Writing:** `RefundWebhookJobHandler` records one row per decided attempt (same decisions as the transaction handler; a missing or not-final refund logs nothing) through `RefundWebhookDeliveryLogService` (`REQUIRES_NEW`, never throws, one WARN with the exception class). Attempt numbers continue per event across retries and redeliveries.
+- **`Kodicia-Redelivery: true`** is now sent whenever the log already holds an attempt of the refund (the earlier hint, `job.attempts > 0`, was always false after a redelivery because the reset zeroes the counter).
+- **Staff API (no merchant or tenant variant yet):** `GET /api/v1/admin/refunds/{publicId}/webhooks` (`ops:read`; `refundId` and `attempts[]` with the same fields as the transaction view, most recent 200, oldest first) and `POST /api/v1/admin/refunds/{publicId}/webhooks/redeliver` (`ops:write`, 202 `{refundId, eventId, status: "QUEUED"}`). Same rules and constants as the transaction redelivery: the job must be DONE or DEAD, 5 accepted redeliveries per refund in any 24 hours counted from the job payload, 409 with fixed sentences (in flight, nothing to redeliver, limit; the last two name the refund), 409 when a worker claims the job at the same moment, unknown refund 404 without an audit row.
+- **Audit:** every request writes one `WEBHOOK_REDELIVER` row with the new target type `REFUND` (enum only: no CHECK since V30), result `OK`, `JOB_IN_FLIGHT`, `STATE_NOT_ALLOWED` (no job: the refund is not final yet, or its job was skipped) or `RATE_LIMITED`. The existing result codes are reused; finer codes are the next task (V33).
+- **Playbook:** for a refund webhook the steps are the transaction ones with the refund endpoints: look with `GET /api/v1/admin/refunds/<refund>/webhooks` (same outcome meanings), fix with `POST .../redeliver` when the job is DONE or DEAD; a SKIPPED job cannot be redelivered.
+- Not done: merchant (API key) and tenant-portal views/redelivery of refund webhooks.
 
 ## Continuing on another machine (Engram)
 
