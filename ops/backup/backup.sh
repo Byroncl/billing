@@ -1,5 +1,5 @@
 #!/bin/sh
-# Kodicia billing: periodic PostgreSQL backup (T39c). Runs inside postgres:16-alpine (see docker-compose.backup.yml).
+# Kodicia billing: periodic PostgreSQL backup (T39c). Runs inside kodicia-billing-backup:16 = postgres:16-alpine + openssl (ops/backup/Dockerfile, see docker-compose.backup.yml).
 #
 # Every BACKUP_INTERVAL_SECONDS (default 86400 = daily) it writes, into BACKUP_DIR:
 #   kodicia-<UTC timestamp>.dump        pg_dump custom format (or .dump.enc when BACKUP_PASSPHRASE is set AND openssl exists)
@@ -11,7 +11,7 @@
 # are never printed; they travel only in the environment of this container.
 # Optional: BACKUP_RUN_ONCE=1 (take one backup and exit, non-zero on failure), BACKUP_COUNT_TABLES (space separated).
 #
-# Encryption (fail closed, T39d): openssl is NOT present in postgres:16-alpine. Without BACKUP_PASSPHRASE plus openssl the
+# Encryption (fail closed, T39d; image with openssl, T39e): plain postgres:16-alpine has NO openssl. Without BACKUP_PASSPHRASE plus openssl the
 # script REFUSES to write a dump unless BACKUP_ALLOW_UNENCRYPTED=true is set explicitly (then it warns loudly on start and
 # for every dump). Refusal never deletes old backups.
 set -eu

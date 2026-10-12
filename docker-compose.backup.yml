@@ -14,14 +14,21 @@
 # Backups land in the named volume `backup-data` (compose prefixes the project name, for example kodicia-billing_backup-data).
 # `down -v` DELETES that volume and every backup in it: use plain `down` (or `stop backup`) in production.
 #
-# openssl is NOT present in postgres:16-alpine, so the backup FAILS CLOSED (T39d): it refuses to write an unencrypted dump
-# unless BACKUP_ALLOW_UNENCRYPTED=true is set explicitly (loud warning on every start and dump). Protect the volume and any
-# off-host copy in that case. The restore check runs without network access and with the
-# volume mounted read-only; it starts its own throwaway server inside the container, never touching the live database.
+# Image (T39e): both services use the local image kodicia-billing-backup:16 built from ops/backup/Dockerfile (postgres:16-alpine
+# plus openssl). Build it once with `docker compose -f docker-compose.yml -f docker-compose.backup.yml build backup` (compose also
+# builds it on the first `up` / `run`). With BACKUP_PASSPHRASE set, dumps are encrypted (.dump.enc).
+# The backup still FAILS CLOSED (T39d): without BACKUP_PASSPHRASE (or without openssl, for example if you override `image` with
+# plain postgres:16-alpine) it refuses to write a dump unless BACKUP_ALLOW_UNENCRYPTED=true is set explicitly (loud warning on
+# every start and dump). Protect the volume and any off-host copy in that case. The restore check runs without network access
+# and with the volume mounted read-only; it starts its own throwaway server inside the container, never touching the live
+# database; for an encrypted backup it needs the same BACKUP_PASSPHRASE.
 
 services:
   backup:
-    image: postgres:16-alpine
+    image: kodicia-billing-backup:16
+    build:
+      context: ./ops/backup
+      dockerfile: Dockerfile
     profiles: ["backup"]
     restart: unless-stopped
     entrypoint: ["/bin/sh", "/ops/backup.sh"]
@@ -43,7 +50,10 @@ services:
       - appnet
 
   restore-verify:
-    image: postgres:16-alpine
+    image: kodicia-billing-backup:16
+    build:
+      context: ./ops/backup
+      dockerfile: Dockerfile
     profiles: ["restore-verify"]
     entrypoint: ["/bin/sh", "/ops/restore-verify.sh"]
     environment:
