@@ -10,8 +10,10 @@ public record AuditEntryResponse(
 		@Schema(description = "What was done: OUTBOX_RETRY, OUTBOX_CANCEL, WEBHOOK_REDELIVER, ROLE_CREATE, ROLE_UPDATE, ROLE_DELETE, ROLE_ASSIGN, ROLE_UNASSIGN or REFUND_REQUEST.", example = "OUTBOX_RETRY") AdminAction action,
 		@Schema(description = "Kind of object it was aimed at: OUTBOX_JOB, TRANSACTION, ROLE, PLATFORM_USER or TENANT_USER.", example = "OUTBOX_JOB") AuditTargetType targetType,
 		@Schema(description = "Public id of that object.", example = "5d1c2f0e-8a47-4b54-bd2f-0a9e5f3c7a11") UUID targetPublicId,
-		@Schema(description = "OK when the action took effect; otherwise the fixed reason it was refused (STATE_NOT_ALLOWED, "
-				+ "TRANSACTION_FINAL, TRANSACTION_NOT_FINAL, JOB_IN_FLIGHT, RATE_LIMITED).", example = "OK") AuditResult resultCode,
+		@Schema(description = "OK when the action took effect; otherwise the fixed reason it was refused: STATE_NOT_ALLOWED "
+				+ "(generic, older rows), TRANSACTION_FINAL, TRANSACTION_NOT_FINAL, JOB_IN_FLIGHT, RATE_LIMITED, JOB_DONE, JOB_PROCESSING, "
+				+ "JOB_SKIPPED, NO_WEBHOOK_JOB, REFUND_NOT_FINAL or, for a refused refund request, TRANSACTION_NOT_APPROVED, "
+				+ "CAPABILITY_UNAVAILABLE, PARTIAL_NOT_SUPPORTED, WINDOW_CLOSED, AMOUNT_EXCEEDS_REFUNDABLE.", example = "OK") AuditResult resultCode,
 		@Schema(description = "When it happened (ISO-8601, UTC).", example = "2026-02-10T15:00:00Z") Instant occurredAt,
 		Actor actor) {
 

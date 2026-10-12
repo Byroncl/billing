@@ -105,6 +105,13 @@
 			<artifactId>postgresql</artifactId>
 			<scope>runtime</scope>
 		</dependency>
+		<!-- Shared rate limits (kodicia.ratelimit.store=redis): the Redis client only, version managed by the Spring Boot BOM.
+		     spring-boot-starter-data-redis is deliberately not used: the limiter needs one connection and one script call, not
+		     templates, repositories or auto-configuration. -->
+		<dependency>
+			<groupId>io.lettuce</groupId>
+			<artifactId>lettuce-core</artifactId>
+		</dependency>
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-actuator-test</artifactId>

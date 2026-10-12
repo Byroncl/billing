@@ -120,10 +120,11 @@ class WebhooksApiDocsTest {
 		assertThat(paths(doc("webhooks"))).noneMatch(p -> PlatformAuthenticationFilter.PROTECTED_PREFIXES.stream()
 				.anyMatch(prefix -> p.equals(prefix) || p.startsWith(prefix + "/")));
 		for (String group : List.of("merchant", "widget", "admin", "auth")) {
-			// T38b: the redelivery of a transaction's webhook (merchant and admin) legitimately ends in /webhooks/redeliver; the
+			// T38b: the redelivery of a transaction's webhook (merchant and admin) legitimately ends in /webhooks/redeliver (so do the staff views of a refund's webhook, webhook-log-audit T1); the
 			// provider notification endpoint (/api/v1/webhooks/...) must still be in the webhooks group only.
 			assertThat(paths(doc(group))).as(group).noneMatch(p -> p.contains("/webhooks/")
-					&& !p.matches("/api/v1/(merchant|admin)/transactions/\\{publicId\\}/webhooks/redeliver"));
+					&& !p.matches("/api/v1/(merchant|admin)/transactions/\\{publicId\\}/webhooks/redeliver")
+					&& !p.matches("/api/v1/admin/refunds/\\{publicId\\}/webhooks(/redeliver)?"));
 			assertThat(doc(group).get("paths").toString()).as(group).doesNotContain("NotificacionPago");
 		}
 	}

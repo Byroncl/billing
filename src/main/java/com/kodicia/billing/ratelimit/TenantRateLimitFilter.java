@@ -21,7 +21,7 @@ import java.util.List;
  */
 public class TenantRateLimitFilter extends AbstractRateLimitFilter {
 
-	public TenantRateLimitFilter(RateLimiterRegistry registry, RateLimitProperties properties, SubjectHasher hasher,
+	public TenantRateLimitFilter(RateLimiter registry, RateLimitProperties properties, SubjectHasher hasher,
 			FailOpenReporter failOpen) {
 		super(registry, properties, hasher, failOpen);
 	}

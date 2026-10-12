@@ -33,7 +33,7 @@ import java.util.concurrent.locks.ReentrantLock;
  * <p>Extension point for the durable login lockout (T36b): it only needs {@link Probe}s with its own bucket name (the
  * name is a free string; add a constant to {@link RateLimitBuckets}) and {@link #acquire}.
  */
-public class RateLimiterRegistry {
+public class RateLimiterRegistry implements RateLimiter {
 
 	/** Seconds: the {@code Retry-After} header is never below this... */
 	static final long MIN_RETRY_AFTER_SECONDS = 1;
@@ -79,6 +79,7 @@ public class RateLimiterRegistry {
 	 * Takes one token from every {@code charge} bucket (created on first use) provided that every {@code charge} and
 	 * {@code check} bucket has one; otherwise takes nothing. The retry delay is the longest wait among the empty buckets.
 	 */
+	@Override
 	public Decision acquire(List<Probe> charge, List<Probe> check) {
 		long longestWait = 0;
 		List<String> limited = new ArrayList<>();
@@ -125,11 +126,13 @@ public class RateLimiterRegistry {
 	}
 
 	/** Takes one token if there is one (no decision, no rollback): the late charge of {@code merchant-invalid-ip}. */
+	@Override
 	public boolean charge(Probe probe) {
 		return bucketFor(probe).tryConsume() == 0;
 	}
 
 	/** Gives one token back to the bucket if it still exists (never above its capacity). */
+	@Override
 	public void refund(Probe probe) {
 		TokenBucket bucket = buckets.get(probe.key());
 		if (bucket != null) {

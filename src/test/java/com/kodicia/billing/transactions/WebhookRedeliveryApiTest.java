@@ -479,10 +479,12 @@ public class WebhookRedeliveryApiTest extends ViewsTestSupport {
 		assertProblem(adminRedeliver(inFlight.getPublicId()), 409, IN_FLIGHT);
 		assertProblem(adminRedeliver(skipped.getPublicId()), 409, NOT_REDELIVERABLE);
 		assertProblem(adminRedeliver(limited.getPublicId()), 409, LIMIT);
+		Transaction noJob = finalTx(m, "order-n");
+		assertProblem(adminRedeliver(noJob.getPublicId()), 409, NOT_REDELIVERABLE);
 		adminRedeliver(UUID.randomUUID()).andExpect(status().isNotFound());
 
 		assertThat(audit()).extracting(r -> r.get("result_code")).containsExactly("TRANSACTION_NOT_FINAL", "JOB_IN_FLIGHT",
-				"STATE_NOT_ALLOWED", "RATE_LIMITED");
+				"JOB_SKIPPED", "RATE_LIMITED", "NO_WEBHOOK_JOB");
 		assertThat(audit()).extracting(r -> r.get("action")).containsOnly("WEBHOOK_REDELIVER");
 	}
 

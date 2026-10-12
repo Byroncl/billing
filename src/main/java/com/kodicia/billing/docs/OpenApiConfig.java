@@ -152,7 +152,7 @@ class OpenApiConfig {
 						+ "sends one more signed event, with the same signature scheme and headers (including a `Kodicia-Event-Id` that stays the "
 						+ "same on every attempt): `refund.completed` or `refund.failed`, whose `data` holds only `refundId`, `transactionId`, "
 						+ "`amount`, `currency`, `status` and `failureCode` (null unless the refund failed). Refund webhooks are not listed in the "
-						+ "webhook delivery views and cannot be redelivered.\n\n"
+						+ "merchant webhook delivery views and cannot be redelivered by a merchant (platform staff can).\n\n"
 						+ "**Refunds:** `POST /api/v1/merchant/transactions/{publicId}/refunds` (scope `refunds:write`) asks the gateway to "
 						+ "give money back for an `APPROVED` transaction; the refund is `REQUESTED`, then `COMPLETED` or `FAILED`. The "
 						+ "transaction keeps its status and shows `refundedAmount` and `refundableAmount`. What a gateway allows is part of its "

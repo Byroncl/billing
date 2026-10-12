@@ -97,7 +97,7 @@ class OpsApiDocsTest {
 		assertThat(paramNames(admin.at(pointer(OUTBOX + "/summary", "get")))).isEmpty();
 		assertThat(paramNames(admin.at(pointer(OUTBOX + "/jobs", "get")))).containsExactlyInAnyOrder("type", "status",
 				"olderThan", "transactionPublicId", "page", "size", "sort");
-		assertThat(paramNames(admin.at(pointer(AUDIT, "get")))).containsExactlyInAnyOrder("action", "platformUserPublicId",
+		assertThat(paramNames(admin.at(pointer(AUDIT, "get")))).containsExactlyInAnyOrder("action", "resultCode", "platformUserPublicId",
 				"occurredFrom", "occurredTo", "page", "size", "sort");
 		assertThat(paramNames(admin.at(pointer(OUTBOX + "/jobs/{publicId}/retry", "post")))).containsExactly("publicId");
 	}

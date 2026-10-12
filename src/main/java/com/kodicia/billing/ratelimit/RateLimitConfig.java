@@ -5,15 +5,18 @@ import java.time.Duration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
- * In-memory rate limiting wiring. The filters are registrations (not scanned components) so controller slice tests
+ * Rate limiting wiring: the in-memory limiter always exists (it is the default store and the fallback of the Redis one); with
+ * {@code kodicia.ratelimit.store=redis} a {@link RedisRateLimiter} becomes the primary {@link RateLimiter} the filters use. The filters are registrations (not scanned components) so controller slice tests
  * are unaffected, like the authentication filters in {@code AuthFilterConfig}.
  */
 @Configuration(proxyBeanMethods = false)
@@ -60,8 +63,37 @@ class RateLimitConfig {
 			return new RateLimiterRegistry(clock.getIfUnique(Clock::systemUTC), properties.maxBuckets(), stats);
 		}
 
+		/** Refuses a misspelt store at startup instead of silently running with per-instance limits. */
 		@Bean
-		FilterRegistrationBean<RateLimitFilter> rateLimitFilter(RateLimiterRegistry registry,
+		RateLimitStore rateLimitStore(@Value("${kodicia.ratelimit.store:memory}") String store) {
+			return RateLimitStore.parse(store);
+		}
+
+		/**
+		 * The shared store. The client connects lazily, so a Redis that is down at startup does not stop the application: the
+		 * limiter starts degraded (see {@link RedisRateLimiter}).
+		 */
+		@Configuration(proxyBeanMethods = false)
+		@ConditionalOnProperty(name = "kodicia.ratelimit.store", havingValue = "redis")
+		@EnableConfigurationProperties(RedisRateLimitProperties.class)
+		static class RedisStore {
+
+			@Bean
+			LettuceScriptExecutor redisRateLimitExecutor(RedisRateLimitProperties properties) {
+				return new LettuceScriptExecutor(properties);
+			}
+
+			@Bean
+			@Primary
+			RedisRateLimiter redisRateLimiter(LettuceScriptExecutor executor, RateLimiterRegistry fallback,
+					InMemoryRateLimitStats stats, RedisRateLimitProperties properties, ObjectProvider<Clock> clock) {
+				return new RedisRateLimiter(executor, fallback, stats, properties, clock.getIfUnique(Clock::systemUTC),
+						line -> log.warn("{}", line));
+			}
+		}
+
+		@Bean
+		FilterRegistrationBean<RateLimitFilter> rateLimitFilter(RateLimiter registry,
 				RateLimitProperties properties, SubjectHasher hasher, FailOpenReporter failOpen) {
 			FilterRegistrationBean<RateLimitFilter> bean = new FilterRegistrationBean<>(
 					new RateLimitFilter(registry, properties, hasher, failOpen));
@@ -70,7 +102,7 @@ class RateLimitConfig {
 		}
 
 		@Bean
-		FilterRegistrationBean<AdminRateLimitFilter> adminRateLimitFilter(RateLimiterRegistry registry,
+		FilterRegistrationBean<AdminRateLimitFilter> adminRateLimitFilter(RateLimiter registry,
 				RateLimitProperties properties, SubjectHasher hasher, FailOpenReporter failOpen) {
 			FilterRegistrationBean<AdminRateLimitFilter> bean = new FilterRegistrationBean<>(
 					new AdminRateLimitFilter(registry, properties, hasher, failOpen));
@@ -79,7 +111,7 @@ class RateLimitConfig {
 		}
 
 		@Bean
-		FilterRegistrationBean<TenantRateLimitFilter> tenantRateLimitFilter(RateLimiterRegistry registry,
+		FilterRegistrationBean<TenantRateLimitFilter> tenantRateLimitFilter(RateLimiter registry,
 				RateLimitProperties properties, SubjectHasher hasher, FailOpenReporter failOpen) {
 			FilterRegistrationBean<TenantRateLimitFilter> bean = new FilterRegistrationBean<>(
 					new TenantRateLimitFilter(registry, properties, hasher, failOpen));

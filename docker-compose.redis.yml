@@ -1,0 +1,45 @@
+# Shared rate limits overlay (T-redis): a Redis for the rate limit buckets, so every app instance draws from the SAME counters.
+# It is an OVERLAY of the base stack and it is optional: without it the limiter keeps per-instance in-memory buckets (the default).
+#
+#   REDIS_PASSWORD=<long random secret> DB_USERNAME=... DB_PASSWORD=... docker compose -f docker-compose.yml -f docker-compose.redis.yml up -d
+#
+# REDIS_PASSWORD is required (no default): Redis refuses unauthenticated clients and the app presents the same password.
+# Nothing is published to the host (the app reaches it as redis:6379 on the compose network). No persistence on purpose: the
+# buckets are ephemeral counters (a restart gives every subject a full bucket again, a one-time burst at most). The outbox, the
+# login lockout and everything transactional stay in PostgreSQL.
+#
+# If Redis is down the app does NOT go down: each instance falls back to its own in-memory limiter (see "Shared rate limits" in
+# odd/HANDOFF.md for the per-family failure policy and the metrics). So `depends_on` here waits for Redis to be healthy only to
+# avoid a degraded first minute; it is not a hard requirement at runtime.
+#
+# Several app instances: scale the base service (for example `up -d --scale app=3`) only after removing its fixed container_name
+# and published host port from your own override; this overlay does not do that. The redis service is one instance.
+
+services:
+  redis:
+    image: redis:7.4.11-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+    # The password comes from the environment of the container, not from the command line shown in `docker ps`.
+    command:
+      - sh
+      - -c
+      - exec redis-server --requirepass "$$REDIS_PASSWORD" --save "" --appendonly no --maxmemory 256mb --maxmemory-policy volatile-ttl
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$$REDIS_PASSWORD redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    networks:
+      - kodicia-billing-net
+
+  app:
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      KODICIA_RATELIMIT_STORE: redis
+      KODICIA_RATELIMIT_REDIS_URL: redis://redis:6379
+      KODICIA_RATELIMIT_REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}

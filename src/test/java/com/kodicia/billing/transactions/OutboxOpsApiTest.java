@@ -413,8 +413,8 @@ public class OutboxOpsApiTest extends ViewsTestSupport {
 			assertProblem(act(job, "retry"), 409, ONLY_PENDING_OR_DEAD_RETRY);
 			assertThat(row(job)).isEqualTo(before);
 		}
-		assertThat(audit()).hasSize(3).allSatisfy(r -> assertThat(r).containsEntry("action", "OUTBOX_RETRY")
-				.containsEntry("result_code", "STATE_NOT_ALLOWED"));
+		assertThat(audit()).extracting(r -> r.get("action")).containsOnly("OUTBOX_RETRY");
+		assertThat(audit()).extracting(r -> r.get("result_code")).containsExactly("JOB_DONE", "JOB_PROCESSING", "JOB_SKIPPED");
 	}
 
 	@Test
@@ -470,8 +470,8 @@ public class OutboxOpsApiTest extends ViewsTestSupport {
 			assertProblem(act(job, "cancel"), 409, ONLY_PENDING_OR_DEAD_CANCEL);
 			assertThat(row(job)).isEqualTo(before);
 		}
-		assertThat(audit()).hasSize(3).allSatisfy(r -> assertThat(r).containsEntry("action", "OUTBOX_CANCEL")
-				.containsEntry("result_code", "STATE_NOT_ALLOWED"));
+		assertThat(audit()).extracting(r -> r.get("action")).containsOnly("OUTBOX_CANCEL");
+		assertThat(audit()).extracting(r -> r.get("result_code")).containsExactly("JOB_DONE", "JOB_PROCESSING", "JOB_SKIPPED");
 	}
 
 	// ---------------- audit list ----------------
@@ -491,7 +491,7 @@ public class OutboxOpsApiTest extends ViewsTestSupport {
 		assertThat(names(newest)).containsExactlyInAnyOrder("action", "targetType", "targetPublicId", "resultCode", "occurredAt",
 				"actor");
 		assertThat(newest.get("action").asString()).isEqualTo("OUTBOX_RETRY");
-		assertThat(newest.get("resultCode").asString()).isEqualTo("STATE_NOT_ALLOWED");
+		assertThat(newest.get("resultCode").asString()).isEqualTo("JOB_DONE");
 		assertThat(newest.get("targetType").asString()).isEqualTo("OUTBOX_JOB");
 		assertThat(newest.get("targetPublicId").asString()).isEqualTo(d.j4().getPublicId().toString());
 		assertThat(names(newest.get("actor"))).containsExactlyInAnyOrder("publicId", "name");
@@ -517,6 +517,8 @@ public class OutboxOpsApiTest extends ViewsTestSupport {
 	void theAuditListRejectsBadInputAndAnUnknownPlatformUser() throws Exception {
 		seed();
 		assertBadRequest(AUDIT + "?action=DROP_TABLE");
+		assertBadRequest(AUDIT + "?resultCode=NOPE");
+		assertBadRequest(AUDIT + "?resultCode=ok");
 		assertBadRequest(AUDIT + "?platformUserPublicId=not-a-uuid");
 		assertBadRequest(AUDIT + "?occurredFrom=yesterday");
 		assertBadRequest(AUDIT + "?page=-1");
@@ -525,6 +527,32 @@ public class OutboxOpsApiTest extends ViewsTestSupport {
 		assertBadRequest(AUDIT + "?sort=occurredAt,up");
 		call(AUDIT + "?platformUserPublicId=" + UUID.randomUUID()).andExpect(status().isNotFound())
 				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+	}
+
+	@Test
+	void theAuditListFiltersByResultCodeOldAndNewAndCombinesItWithTheOtherFilters() throws Exception {
+		Data d = seed();
+		act(d.j1(), "retry").andExpect(status().isOk());
+		act(d.j3(), "cancel").andExpect(status().isOk());
+		act(d.j4(), "retry").andExpect(status().isConflict());
+		act(d.j6(), "cancel").andExpect(status().isConflict());
+		// A row written before V33 keeps the generic code.
+		jdbc.update("insert into admin_audit_log (platform_user_id, action, target_type, target_public_id, result_code, "
+				+ "occurred_at) values (?, 'OUTBOX_RETRY', 'OUTBOX_JOB', ?, 'STATE_NOT_ALLOWED', ?)",
+				admin.seeded().getId(), UUID.randomUUID(), java.sql.Timestamp.from(Instant.now()));
+
+		assertThat(auditActions(AUDIT + "?resultCode=OK")).containsExactlyInAnyOrder("OUTBOX_RETRY", "OUTBOX_CANCEL");
+		assertThat(auditActions(AUDIT + "?resultCode=JOB_DONE")).containsExactly("OUTBOX_RETRY");
+		assertThat(auditActions(AUDIT + "?resultCode=JOB_PROCESSING")).containsExactly("OUTBOX_CANCEL");
+		assertThat(auditActions(AUDIT + "?resultCode=STATE_NOT_ALLOWED")).containsExactly("OUTBOX_RETRY");
+		assertThat(auditActions(AUDIT + "?resultCode=RATE_LIMITED")).isEmpty();
+		assertThat(auditActions(AUDIT + "?resultCode=OK&action=OUTBOX_CANCEL")).containsExactly("OUTBOX_CANCEL");
+		assertThat(auditActions(AUDIT + "?resultCode=JOB_DONE&action=OUTBOX_CANCEL")).isEmpty();
+		assertThat(auditActions(AUDIT + "?resultCode=OK&platformUserPublicId=" + admin.seeded().getPublicId())).hasSize(2);
+		assertThat(auditActions(AUDIT + "?resultCode=OK&occurredFrom=" + Instant.now().plusSeconds(600))).isEmpty();
+		JsonNode page = json.readTree(body(AUDIT + "?resultCode=OK&size=1"));
+		assertThat(page.get("totalElements").asInt()).isEqualTo(2);
+		assertThat(page.get("content").get(0).get("resultCode").asString()).isEqualTo("OK");
 	}
 
 	private List<String> auditActions(String path) throws Exception {

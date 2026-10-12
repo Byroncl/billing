@@ -1,5 +1,5 @@
 #!/bin/sh
-# Kodicia billing: prove that the latest backup can be restored (T39c). Runs inside postgres:16-alpine through
+# Kodicia billing: prove that the latest backup can be restored (T39c). Runs inside kodicia-billing-backup:16 (postgres:16-alpine + openssl) through
 #   docker compose -f docker-compose.yml -f docker-compose.backup.yml --profile restore-verify run --rm restore-verify
 # (see docker-compose.backup.yml). The container has NO network and the backup volume is mounted read-only, so this can never
 # reach or modify the live database: it starts its own throwaway PostgreSQL server on a unix socket in a tmpfs, restores the
@@ -7,7 +7,7 @@
 # throws everything away. Exit code 0 = PASS, 1 = FAIL, 2 = bad usage.
 #
 # Optional: RESTORE_MANIFEST=<manifest file name inside the volume> to check a specific backup instead of the newest;
-# BACKUP_PASSPHRASE when the backup is encrypted (openssl is not in this image, so encrypted dumps cannot be verified here).
+# BACKUP_PASSPHRASE when the backup is encrypted (the manifest says encrypted=yes; the image has openssl, plain postgres:16-alpine does not).
 #
 # Count rule: the dump runs while the application may write, so the manifest holds a count before and after the dump;
 # the restored count must lie between them (inclusive). A table absent at dump time (-1) must be absent after restore.

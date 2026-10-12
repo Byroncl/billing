@@ -144,7 +144,7 @@ public class OutboxOpsService {
 		OutboxJob job = jobs.findByPublicId(jobPublicId).orElseThrow(OutboxJobNotFoundException::new);
 		Long actor = audit.actorId(actorPublicId);
 		if (job.getStatus() != OutboxStatus.PENDING && job.getStatus() != OutboxStatus.DEAD) {
-			return refuse(actor, AdminAction.OUTBOX_CANCEL, jobPublicId, AuditResult.STATE_NOT_ALLOWED);
+			return refuse(actor, AdminAction.OUTBOX_CANCEL, jobPublicId, stateRefusal(job.getStatus()));
 		}
 		job.cancelByStaff(clock.instant());
 		save(job);
@@ -154,13 +154,23 @@ public class OutboxOpsService {
 
 	private AuditResult retryRefusal(OutboxJob job) {
 		if (job.getStatus() != OutboxStatus.PENDING && job.getStatus() != OutboxStatus.DEAD) {
-			return AuditResult.STATE_NOT_ALLOWED;
+			return stateRefusal(job.getStatus());
 		}
 		if (IN_FLIGHT_ONLY.contains(job.getType()) && transactions.findById(job.getAggregateId())
 				.map(transaction -> transaction.getStatus().isFinal()).orElse(false)) {
 			return AuditResult.TRANSACTION_FINAL;
 		}
 		return null;
+	}
+
+	/** Why a job that is neither PENDING nor DEAD refuses a retry or a cancel: its state, as a finer code than the generic one. */
+	private static AuditResult stateRefusal(OutboxStatus status) {
+		return switch (status) {
+			case DONE -> AuditResult.JOB_DONE;
+			case PROCESSING -> AuditResult.JOB_PROCESSING;
+			case SKIPPED -> AuditResult.JOB_SKIPPED;
+			case PENDING, DEAD -> AuditResult.STATE_NOT_ALLOWED;
+		};
 	}
 
 	private OpsActionResult refuse(Long actor, AdminAction action, UUID jobPublicId, AuditResult reason) {
