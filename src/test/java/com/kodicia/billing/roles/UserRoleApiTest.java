@@ -181,6 +181,8 @@ public class UserRoleApiTest extends RolesApiSupport {
 		assertThat(roles.size()).isEqualTo(3);
 		assertThat(assignments.rolesOfTenantUser(user.getId())).extracting(Role::publicId)
 				.containsExactlyInAnyOrder(SystemRoles.TENANT_OWNER, own.publicId(), global.publicId());
+		// the user is now an OWNER: with another active owner in the tenant (the last-OWNER rule, T2) it may lose every role
+		assignments.assignTenantUserRole(newTenantUser(tenant).getId(), SystemRoles.TENANT_OWNER);
 		put(uri, admin(), "{\"roleIds\":[]}").andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
 		assertThat(assignments.rolesOfTenantUser(user.getId())).isEmpty();
 	}

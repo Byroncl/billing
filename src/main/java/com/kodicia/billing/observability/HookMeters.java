@@ -25,6 +25,11 @@ public class HookMeters implements MeterBinder {
 	static final List<String> ADMIN_ACTIONS = List.of("OUTBOX_RETRY", "OUTBOX_CANCEL", "WEBHOOK_REDELIVER", "ROLE_CREATE",
 			"ROLE_UPDATE", "ROLE_DELETE", "ROLE_ASSIGN", "ROLE_UNASSIGN", "REFUND_REQUEST");
 
+	/** The names of {@code TenantUserAction} and {@code TenantUserResult} (a test keeps them in step). */
+	static final List<String> TENANT_USER_ACTIONS = List.of("USER_CREATE", "USER_UPDATE", "USER_ACTIVATE", "USER_DEACTIVATE",
+			"USER_BLOCK", "USER_UNBLOCK", "ROLE_ASSIGN", "ROLE_UNASSIGN");
+	static final List<String> TENANT_USER_RESULTS = List.of("OK", "LAST_OWNER_REFUSED", "OWNER_ONLY_REFUSED");
+
 	@Override
 	public void bindTo(MeterRegistry registry) {
 		for (String provider : PROVIDERS) {
@@ -45,6 +50,11 @@ public class HookMeters implements MeterBinder {
 		}
 		for (String action : ADMIN_ACTIONS) {
 			KodiciaMetrics.counter(registry, KodiciaMetrics.ADMIN_ACTIONS, "action", action);
+		}
+		for (String action : TENANT_USER_ACTIONS) {
+			for (String result : TENANT_USER_RESULTS) {
+				KodiciaMetrics.counter(registry, KodiciaMetrics.TENANT_USER_ACTIONS, "action", action, "result", result);
+			}
 		}
 		KodiciaMetrics.counter(registry, KodiciaMetrics.IDEMPOTENCY_REPLAYS);
 		KodiciaMetrics.counter(registry, KodiciaMetrics.WEBHOOK_REDELIVERIES);

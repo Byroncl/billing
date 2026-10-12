@@ -29,6 +29,7 @@ public final class KodiciaMetrics {
 	public static final String ADMIN_ACTIONS = "kodicia.admin.actions";
 	public static final String WEBHOOK_REDELIVERIES = "kodicia.webhook.redeliveries";
 	public static final String REFUNDS = "kodicia.refunds";
+	public static final String TENANT_USER_ACTIONS = "kodicia.tenant.user.actions";
 
 	private static final double[] PROVIDER_BUCKETS_SECONDS = { 0.1, 0.25, 0.5, 1, 2.5, 5, 10 };
 
@@ -53,6 +54,15 @@ public final class KodiciaMetrics {
 	/** One staff action that took effect: {@code action} is the name of an {@code AdminAction} (a closed set), never a target or a user. */
 	public static void adminAction(String action) {
 		Metrics.counter(ADMIN_ACTIONS, "action", action).increment();
+	}
+
+	/**
+	 * One change of a tenant's users or roles made from the tenant portal, or one refused attempt (there is no audit table for a
+	 * tenant actor): {@code action} is a {@code TenantUserAction} name and {@code result} a {@code TenantUserResult} name, both
+	 * closed sets; never a tenant, a user or an e-mail.
+	 */
+	public static void tenantUserAction(String action, String result) {
+		Metrics.counter(TENANT_USER_ACTIONS, "action", action, "result", result).increment();
 	}
 
 	/** One webhook redelivery that was accepted (asked for by a merchant key or by staff). No labels: nothing identifies a caller. */

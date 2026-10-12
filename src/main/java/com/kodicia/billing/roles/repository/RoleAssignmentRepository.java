@@ -134,6 +134,25 @@ public class RoleAssignmentRepository {
 				+ "and pu.is_blocked = false and pu.id <> ?", Long.class, rolePublicId, excludedUserId);
 	}
 
+	/** Does the tenant user hold the role right now? */
+	public boolean holdsTenantRole(Long userId, UUID rolePublicId) {
+		return jdbc.queryForObject("select count(*) from user_roles ur join roles r on r.id = ur.role_id "
+				+ "where ur.user_id = ? and r.public_id = ?", Long.class, userId, rolePublicId) > 0;
+	}
+
+	/** Is the tenant user active AND not blocked right now (the only state in which it counts as a holder)? */
+	public boolean isTenantUserActive(Long userId) {
+		return jdbc.queryForObject("select count(*) from users where id = ? and is_active = true and is_blocked = false",
+				Long.class, userId) > 0;
+	}
+
+	/** Active, not blocked holders of the role in the tenant other than {@code excludedUserId}. */
+	public long activeTenantHoldersExcluding(UUID rolePublicId, Long tenantId, Long excludedUserId) {
+		return jdbc.queryForObject("select count(*) from user_roles ur join roles r on r.id = ur.role_id "
+				+ "join users u on u.id = ur.user_id where r.public_id = ? and u.tenant_id = ? and u.is_active = true "
+				+ "and u.is_blocked = false and u.id <> ?", Long.class, rolePublicId, tenantId, excludedUserId);
+	}
+
 	/**
 	 * The codes of the ACTIVE permissions granted through the user's roles: ONE grouped statement however many roles or
 	 * permissions there are (users to roles to permissions, filtered on {@code active}).

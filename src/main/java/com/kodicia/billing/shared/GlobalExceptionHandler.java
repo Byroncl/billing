@@ -138,8 +138,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 				|| ex instanceof com.kodicia.billing.roles.domain.RoleAssignmentNotAllowedException) {
 			status = HttpStatus.UNPROCESSABLE_ENTITY;
 		}
+		else if (ex instanceof com.kodicia.billing.roles.domain.OwnerProtectedException) {
+			status = HttpStatus.FORBIDDEN; // a tenant portal caller that is not an OWNER touching an OWNER
+		}
 		else {
-			status = HttpStatus.CONFLICT; // name taken, role in use, system role, last active SUPER_ADMIN
+			status = HttpStatus.CONFLICT; // name taken, role in use, system role, last active SUPER_ADMIN or tenant OWNER
 		}
 		return ProblemDetail.forStatusAndDetail(status, ex.getMessage());
 	}
