@@ -155,7 +155,7 @@ header must be sent) and a stub window.
    Staff flow (T35b, same script, section 9b): it creates SUPPORT and FINANCE platform users and checks, on `/api/v1/admin/**`, the
    SUPER_ADMIN refund (202, `PLATFORM_USER`, tenant fields, replay, `COMPLETED`, admin `refundedAmount`, second 409), SUPPORT and
    READ_ONLY (read 200, write 403 `refunds:write`), FINANCE refund, tenant API keys refused, the list filters and the
-   `REFUND_REQUEST` audit trail (refusal `STATE_NOT_ALLOWED`, no row for the replay, actor by public id and name).
+   `REFUND_REQUEST` audit trail (refusal `AMOUNT_EXCEEDS_REFUNDABLE`, no row for the replay, actor by public id and name).
 12. EXTRA, roles and permissions (T40b2), `scenario12-roles-permissions.sh` (bash and curl only, run by `run-e2e.sh` last, after scenario 10;
    after scenario 11). It logs in as the harness admin with a bounded retry on `429` (honouring `Retry-After`, capped at 70 s, six
    attempts, because scenario 8 may have emptied the per-IP login bucket) and creates its OWN users and roles with a unique name

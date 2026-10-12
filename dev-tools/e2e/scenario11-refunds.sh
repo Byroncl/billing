@@ -423,7 +423,7 @@ has "$BODY" '"status":"APPROVED"' "the staff-refunded transaction status changed
 amount_is refundedAmount 500
 fake_view=$(curl -sS --max-time 10 "$FAKE_BASE/fake/links")
 [[ $fake_view == *"\"ref\":\"$REF3\""*"\"reversed\":true"* ]] || fail "the fake Payphone did not receive the staff reversal"
-# (3) a second refund: 409, nothing left (audited as STATE_NOT_ALLOWED below)
+# (3) a second refund: 409, nothing left (audited as AMOUNT_EXCEEDS_REFUNDABLE below)
 admin POST "$STAFF_REFUNDS" '{"reasonCode":"OTHER"}'
 code 409 "a second staff refund with nothing left"
 has "$BODY" "The amount exceeds what can still be refunded for this transaction." "the staff exceeds-refundable text changed"
@@ -484,13 +484,13 @@ admin GET "/api/v1/admin/refunds?tenantPublicId=$TENANT_B"
 code 200 "the admin list, tenant B"
 has "$BODY" '"totalElements":0' "tenant B has no refunds"
 
-# (8) audit: one REFUND_REQUEST row per accepted creation, the refused attempt as STATE_NOT_ALLOWED, none for the replay
+# (8) audit: one REFUND_REQUEST row per accepted creation, the refused attempt as AMOUNT_EXCEEDS_REFUNDABLE, none for the replay
 admin GET "/api/v1/admin/ops/audit?action=REFUND_REQUEST&platformUserPublicId=$ADMIN_ID&size=100"
 code 200 "the audit trail of the harness admin"
 keep
 [[ $(count_of '"action":"REFUND_REQUEST"') == 2 ]] || fail "expected 2 REFUND_REQUEST rows for the harness admin (accepted + refused, no replay row)"
 [[ $(count_of "\"targetPublicId\":\"$TX3\"") == 2 ]] || fail "both rows must target the staff-refunded transaction"
-[[ $(count_of '"resultCode":"OK"') == 1 && $(count_of '"resultCode":"STATE_NOT_ALLOWED"') == 1 ]] || fail "expected one OK and one STATE_NOT_ALLOWED row"
+[[ $(count_of '"resultCode":"OK"') == 1 && $(count_of '"resultCode":"AMOUNT_EXCEEDS_REFUNDABLE"') == 1 ]] || fail "expected one OK and one AMOUNT_EXCEEDS_REFUNDABLE row"
 has "$BODY" '"targetType":"TRANSACTION"' "the audit rows must target a TRANSACTION"
 has "$BODY" "\"actor\":{\"publicId\":\"$ADMIN_ID\",\"name\":" "the audit actor must be shown by public id and name"
 admin GET "/api/v1/admin/ops/audit?action=REFUND_REQUEST&platformUserPublicId=$FIN_ID"
@@ -514,4 +514,4 @@ for forbidden in '"requestedBy"' '"requestedById"' "requested_by" "tenantId" "id
 done
 
 echo "PASS $NAME ($((SECONDS - STARTED)) s)"
-echo "     partial refused 409, full refund 202 then COMPLETED through the fake Payphone reversal, transaction still APPROVED with refunded/refundable amounts, replay with the same Idempotency-Key, key reuse 422, second refund 409, refund events in the timeline; a rejected reversal ends FAILED (PROVIDER_REJECTED) and gives the amount back; old key 403, other tenant 404, validation 422/400; limits: refunded shown, amount net, count kept; REFUND and REFUND_WEBHOOK jobs listed through their refund (webhook blocked by the SSRF guard: BLOCKED_ADDRESS). Staff flow (T35b): SUPER_ADMIN refund 202 PLATFORM_USER with tenant fields, replay, COMPLETED, admin refundedAmount, second 409; SUPPORT and READ_ONLY read 200 / write 403 refunds:write; FINANCE refund 202; tenant API keys on /admin: HTTP $TENANT_KEY_CODE, no token 401; list filters by tenant and status; audit REFUND_REQUEST (accepted rows, refused STATE_NOT_ALLOWED, no replay row, actor by id and name). Closed window and the signed delivery are not observable here (see the committed tests)."
+echo "     partial refused 409, full refund 202 then COMPLETED through the fake Payphone reversal, transaction still APPROVED with refunded/refundable amounts, replay with the same Idempotency-Key, key reuse 422, second refund 409, refund events in the timeline; a rejected reversal ends FAILED (PROVIDER_REJECTED) and gives the amount back; old key 403, other tenant 404, validation 422/400; limits: refunded shown, amount net, count kept; REFUND and REFUND_WEBHOOK jobs listed through their refund (webhook blocked by the SSRF guard: BLOCKED_ADDRESS). Staff flow (T35b): SUPER_ADMIN refund 202 PLATFORM_USER with tenant fields, replay, COMPLETED, admin refundedAmount, second 409; SUPPORT and READ_ONLY read 200 / write 403 refunds:write; FINANCE refund 202; tenant API keys on /admin: HTTP $TENANT_KEY_CODE, no token 401; list filters by tenant and status; audit REFUND_REQUEST (accepted rows, refused AMOUNT_EXCEEDS_REFUNDABLE, no replay row, actor by id and name). Closed window and the signed delivery are not observable here (see the committed tests)."
