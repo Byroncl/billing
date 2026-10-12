@@ -655,7 +655,7 @@ In-flight refunds (`REQUESTED`, `PROCESSING`) reserve their amount under the per
 
 ### Note for T35b
 
-Staff and portal endpoints call `RefundService.create` with `RequesterKind.PLATFORM_USER` (or a tenant-user kind, which needs a schema decision: `requested_by_kind` has a CHECK of `API_KEY`/`PLATFORM_USER`) and read through `RefundQueries` (which is tenant-scoped; add a cross-tenant variant for the admin list with a constant statement count). The `refund.*` webhooks and the metrics already fire from the settlement, whoever asked. The platform transaction responses show `refundedAmount`; add `refundableAmount` there if the dashboard needs it (it needs the in-flight sum: one grouped statement, as `RefundQueries.figures` does for the merchant list). Audit rows (`REFUND_REQUEST`) go through `AdminAuditService` in the same transaction as the request.
+Staff and portal endpoints call `RefundService.create` with `RequesterKind.PLATFORM_USER` (a tenant user is `RequesterKind.TENANT_USER`, added by V31; see "Refunds (tenant portal)") and read through `RefundQueries` (which is tenant-scoped; add a cross-tenant variant for the admin list with a constant statement count). The `refund.*` webhooks and the metrics already fire from the settlement, whoever asked. The platform transaction responses show `refundedAmount`; add `refundableAmount` there if the dashboard needs it (it needs the in-flight sum: one grouped statement, as `RefundQueries.figures` does for the merchant list). Audit rows (`REFUND_REQUEST`) go through `AdminAuditService` in the same transaction as the request.
 
 ## Refunds (T35b staff)
 
@@ -671,7 +671,7 @@ The staff flow is proved end to end against the real app and the fake Payphone b
 | `GET /api/v1/admin/refunds` | `refunds:read` | page of the refunds of every tenant; filters `tenantPublicId` (unknown: 404), `status`, `createdFrom`, `createdTo`; `page`, `size` (1-100), `sort` (`createdAt`, `amount`, `status`; default `createdAt,desc`) |
 | `GET /api/v1/admin/refunds/{publicId}` | `refunds:read` | one refund of any tenant, 404 if unknown |
 
-- Resource: every field of the merchant refund plus `tenantPublicId`, `tenantName`, `tenantSlug` and `requestedByKind` (`API_KEY` or `PLATFORM_USER`, a fixed code: which key or user is not shown; the staff request is in the audit trail). Never an internal id, requester id, idempotency data or provider text. The tenant filter is `tenantPublicId` only (the same as the admin transaction list); there is no slug filter.
+- Resource: every field of the merchant refund plus `tenantPublicId`, `tenantName`, `tenantSlug` and `requestedByKind` (`API_KEY`, `TENANT_USER` or `PLATFORM_USER`, a fixed code: which key or user is not shown; the staff request is in the audit trail). Never an internal id, requester id, idempotency data or provider text. The tenant filter is `tenantPublicId` only (the same as the admin transaction list); there is no slug filter.
 - Rules are NOT duplicated: `AdminRefundService` calls `RefundService.create` with `requested_by_kind = PLATFORM_USER`, `requested_by_id` = the acting platform user's internal id, any tenant (`CreateRefund.byStaff`, tenant null; the record refuses a null tenant for any other requester kind) and takes the row lock through `TransactionLock.acquireOfAnyTenant`. Same 409/422/400/404/503 fixed texts as the merchant API. Idempotency is scoped per platform user: the same key and request replays (202 plus `Idempotent-Replayed: true`), another staff user may use the same string, the same key with another request is 422.
 - List: ONE data and ONE count statement (plus the tenant lookup when filtered by tenant), constant as the data grows (`AdminRefundRepository`, `AdminRefundQueries`; a test proves it, H2 and PostgreSQL).
 
@@ -690,6 +690,22 @@ RED with stubs (controller and service skeletons that compile and answer placeho
 ### For the e2e writer
 
 Staff endpoints as above; a permission-limited user: create a platform user, assign `FINANCE` (`PUT /api/v1/platform-users/{id}/roles`, body `{"roleIds":["00000000-0000-4000-8000-00000000a003"]}`) for read and write, `SUPPORT` (`...a002`) or `READ_ONLY` (`...a004`) for read only, or a custom role with `refunds:read` or `refunds:write` through `POST /api/v1/admin/roles` (scope PLATFORM); log in as that user for the bearer. A tenant-scope token gets 403 without `requiredPermission`.
+
+## Refunds (tenant portal, tenant-portal-v1 T1)
+
+Tenant users request and follow refunds of their own tenant's approved transactions through `/api/v1/tenant/**` (Scalar group `tenant`, tag "Refunds"). `tenantportal/TenantRefundController` adds NO refund rule: it calls `RefundService.create` (the same lock, checks, idempotency, reservation, job and history event as the merchant and staff APIs) and reads through the tenant-scoped `RefundQueries`.
+
+| Method and path | Permission | Notes |
+|---|---|---|
+| `POST /api/v1/tenant/transactions/{publicId}/refunds` | `refunds:write` | Same body (`amount` optional, `reasonCode`), same 202 `RefundResponse`, same 409/422/400/503 as `POST /api/v1/merchant/transactions/{publicId}/refunds`. Optional `Idempotency-Key`, scoped to the calling tenant USER (`Idempotent-Replayed: true` on a replay). |
+| `GET /api/v1/tenant/transactions/{publicId}/refunds` | `refunds:read` | Every refund of the transaction (any requester of the tenant), oldest first, not paginated. |
+| `GET /api/v1/tenant/refunds/{publicId}` | `refunds:read` | One refund. |
+
+- Grants (no change to the catalog): `OWNER`, `ADMIN`, `FINANCE` hold `refunds:write` and `refunds:read`; `VIEWER` only `refunds:read`.
+- The tenant always comes from `TenantContext.require().tenantId()` and the requester id from `TenantContext.require().userId()`; another tenant's transaction or refund is a 404 with the body of a missing one. No audit row (the tenant audit trail is not part of this task; staff refunds keep `REFUND_REQUEST`).
+- Schema (the only one of this task): **V31** `V31__refund_requester_tenant_user.sql` drops and re-adds `ck_refunds_requested_by_kind` to accept `TENANT_USER` (valid on H2 and PostgreSQL), and `RequesterKind.TENANT_USER` mirrors it. `requested_by_id` is then the internal id of the tenant user (no foreign key: it points to one of three tables). The unique key `uq_refunds_requester_idempotency_key (requested_by_kind, requested_by_id, idempotency_key)` already keeps the three kinds apart even when their ids are equal (proved in `RefundSchemaTest` and `TenantRefundApiTest`).
+- Staff: `AdminRefundResponse.requestedByKind` is `TENANT_USER` for these refunds; which user asked is still not exposed. The merchant refund resource is unchanged.
+- Tests: `transactions/TenantRefundApiTest` (+ `postgres/PgTenantRefundApiTest`), new cases in `transactions/RefundSchemaTest`, the tenant operations in `docs/TenantPortalDocsTest`; `TenantPermissionGuardTest` and the Pg guard test cover the new handlers through the same real mappings. e2e: `dev-tools/e2e/scenario14-tenant-refunds.sh`, wired in `run-e2e.sh` (14 scenarios).
 
 ## Continuing on another machine (Engram)
 

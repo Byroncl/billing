@@ -86,8 +86,8 @@ class OpenApiConfig {
 						+ "next call with the same token. An endpoint that declares neither is denied by default.\n\n"
 						+ "**System roles** (assigned by Kodicia staff, or by `roleIds` when a user is created; a new user gets `VIEWER`): "
 						+ "`OWNER` (every tenant permission), `ADMIN` (everything except `roles:write`), `FINANCE` (transactions, reports "
-						+ "and refunds) and `VIEWER` (every `:read`). In this first version of the portal all four can read the "
-						+ "transactions and the summary report.",
+						+ "and refunds) and `VIEWER` (every `:read`). All four can read the transactions, their refunds and the summary "
+						+ "report; requesting a refund (`refunds:write`) is for `OWNER`, `ADMIN` and `FINANCE`.",
 				new String[] { TenantAuthenticationFilter.PREFIX + "/**" },
 				schemes(BEARER_AUTH,
 						new SecurityScheme().type(SecurityScheme.Type.HTTP).scheme("bearer").bearerFormat("JWT")

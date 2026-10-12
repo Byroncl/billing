@@ -79,7 +79,8 @@ class TenantPortalDocsTest {
 		List<Op> ops = operations(doc("tenant"));
 		assertThat(ops).extracting(Op::toString).contains("get /api/v1/tenant/me", "get /api/v1/tenant/transactions",
 				"get /api/v1/tenant/transactions/{publicId}", "get /api/v1/tenant/transactions/{publicId}/events",
-				"get /api/v1/tenant/reports/summary");
+				"get /api/v1/tenant/reports/summary", "post /api/v1/tenant/transactions/{publicId}/refunds",
+				"get /api/v1/tenant/transactions/{publicId}/refunds", "get /api/v1/tenant/refunds/{publicId}");
 		assertThat(ops).allMatch(op -> op.path().startsWith("/api/v1/tenant/"));
 	}
 
@@ -148,6 +149,11 @@ class TenantPortalDocsTest {
 		assertThat(tenant.at("/paths/~1api~1v1~1tenant~1transactions~1{publicId}~1events/get/" + EXTENSION).asString())
 				.isEqualTo("transactions:read");
 		assertThat(tenant.at("/paths/~1api~1v1~1tenant~1reports~1summary/get/" + EXTENSION).asString()).isEqualTo("reports:read");
+		assertThat(tenant.at("/paths/~1api~1v1~1tenant~1transactions~1{publicId}~1refunds/post/" + EXTENSION).asString())
+				.isEqualTo("refunds:write");
+		assertThat(tenant.at("/paths/~1api~1v1~1tenant~1transactions~1{publicId}~1refunds/get/" + EXTENSION).asString())
+				.isEqualTo("refunds:read");
+		assertThat(tenant.at("/paths/~1api~1v1~1tenant~1refunds~1{publicId}/get/" + EXTENSION).asString()).isEqualTo("refunds:read");
 		assertThat(tenant.at("/paths/~1api~1v1~1tenant~1me/get/" + AUTHENTICATED_ONLY).asBoolean()).isTrue();
 		assertThat(tenant.at("/paths/~1api~1v1~1tenant~1me/get/" + EXTENSION).isMissingNode()).isTrue();
 	}

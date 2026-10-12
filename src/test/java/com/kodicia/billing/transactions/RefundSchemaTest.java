@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
 
 /**
- * V28 and V29 at the SQL level (H2 here, PostgreSQL through the {@code Pg} subclass): every constraint of the refunds table and
+ * V28, V29 and V31 at the SQL level (H2 here, PostgreSQL through the {@code Pg} subclass): every constraint of the refunds table and
  * the CHECK of {@code transactions.refunded_amount}. One violation per test: on PostgreSQL a failed statement aborts the
  * surrounding transaction.
  */
@@ -164,6 +164,31 @@ public class RefundSchemaTest extends RefundTestSupport {
 		assertThatThrownBy(() -> jdbc.update("insert into refunds (public_id, tenant_id, transaction_id, amount, status, "
 				+ "reason_code, requested_by_kind, requested_by_id, created_at, updated_at) values (?, ?, ?, 1, 'REQUESTED', "
 				+ "'OTHER', 'API_KEY', 1, now(), now())", java.util.UUID.randomUUID(), m.tenant().getId(), t.getId() + 100000))
+				.isInstanceOf(DataIntegrityViolationException.class);
+	}
+
+	@Test
+	void aTenantUserIsARequesterKindOfItsOwnAndItsKeysStayApartFromTheOtherKindsWithTheSameId() {
+		Merchant m = bankPayMerchant();
+		Transaction t = approved(m, "25.00");
+		long sameId = m.key().getId();
+
+		save(m, t, "1.00", RequesterKind.API_KEY, sameId, "key-1");
+		save(m, t, "1.00", RequesterKind.PLATFORM_USER, sameId, "key-1");
+		save(m, t, "1.00", RequesterKind.TENANT_USER, sameId, "key-1");
+
+		assertThat(jdbc.queryForObject("select count(*) from refunds where idempotency_key = 'key-1'", Long.class)).isEqualTo(3L);
+		assertThatThrownBy(() -> save(m, t, "2.00", RequesterKind.TENANT_USER, sameId, "key-1"))
+				.isInstanceOf(DataIntegrityViolationException.class);
+	}
+
+	@Test
+	void anUnknownRequesterKindIsStillRejected() {
+		Merchant m = bankPayMerchant();
+		Transaction t = approved(m, "25.00");
+		Refund saved = save(m, t, "10.00", RequesterKind.TENANT_USER, 1L, null);
+
+		assertThatThrownBy(() -> jdbc.update("update refunds set requested_by_kind = 'ROBOT' where id = ?", saved.getId()))
 				.isInstanceOf(DataIntegrityViolationException.class);
 	}
 }

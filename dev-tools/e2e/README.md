@@ -14,7 +14,7 @@ throwaway.
 | `up.sh`, `seed.sh`, `run-e2e.sh`, `demo.sh`, `down.sh` | The sequence (see below). |
 | `seed-real.sh` | For YOU only: seeds your own stack against the real Payphone. The harness never runs it. |
 | `driver.mjs`, `jsonx.mjs`, `lib.sh` | The scenario driver (node), a tiny JSON helper (no `jq` needed) and shared shell helpers. |
-| `scenario10-support-tools.sh`, `scenario11-refunds.sh`, `scenario12-roles-permissions.sh`, `scenario13-tenant-portal.sh` | The four bash and curl scenarios run by `run-e2e.sh` after the driver. |
+| `scenario10-support-tools.sh`, `scenario11-refunds.sh`, `scenario12-roles-permissions.sh`, `scenario13-tenant-portal.sh`, `scenario14-tenant-refunds.sh` | The five bash and curl scenarios run by `run-e2e.sh` after the driver. |
 | `.env.e2e`, `.session.json`, `.demo.pid` | Generated, mode 600, git-ignored, deleted by `down.sh`. |
 
 Ports, all on `127.0.0.1` only: database `5434`, application `8082`, fake Payphone `8090`, demo page `8099`.
@@ -27,7 +27,7 @@ Container names: `kodicia-e2e-db`, `kodicia-e2e-app`, `kodicia-e2e-payphone-fake
 ```
 bash dev-tools/e2e/up.sh        # check ports, generate .env.e2e, build, start, wait until healthy
 bash dev-tools/e2e/seed.sh      # tenant, settings, API key, PAYPHONE gateway (fake credentials), .session.json
-bash dev-tools/e2e/run-e2e.sh   # 13 scenarios (1 to 9 node, 10 to 13 bash), PASS/FAIL per line, exit code 1 on any FAIL (about 4 min; recreates the app container once)
+bash dev-tools/e2e/run-e2e.sh   # 14 scenarios (1 to 9 node, 10 to 14 bash), PASS/FAIL per line, exit code 1 on any FAIL (about 4 min; recreates the app container once)
 bash dev-tools/e2e/demo.sh      # optional: serve the widget demo page and print api-base, public key and a fresh token
 bash dev-tools/e2e/down.sh      # stop the demo, remove containers, network, volume and generated files
 ```

@@ -101,7 +101,7 @@ public class AdminRefundController {
 	@RequiresPermission("refunds:read")
 	@Operation(summary = "List the refunds of all tenants", description = "Paginated list of the refunds of every tenant (or of one with "
 			+ "`tenantPublicId`; 404 when the tenant does not exist). Each item is the refund resource plus the tenant (`tenantPublicId`, "
-			+ "`tenantName`, `tenantSlug`) and `requestedByKind` (`API_KEY` or `PLATFORM_USER`). Filters are optional and combine with "
+			+ "`tenantName`, `tenantSlug`) and `requestedByKind` (`API_KEY`, `TENANT_USER` or `PLATFORM_USER`). Filters are optional and combine with "
 			+ "AND; `createdFrom` and `createdTo` are inclusive ISO-8601 instants. Sort by `createdAt`, `amount` or `status`, `asc` or "
 			+ "`desc` (default `createdAt,desc`); size 1 to 100 (default 20). Invalid input answers 400. A page costs a fixed number of "
 			+ "database statements whatever the number of tenants or refunds.")

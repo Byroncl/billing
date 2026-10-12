@@ -31,8 +31,8 @@ public record AdminRefundResponse(
 		@Schema(description = "Public id of the owning tenant.", example = "3f2504e0-4f89-41d3-9a0c-0305e82c3301") UUID tenantPublicId,
 		@Schema(description = "Name of the owning tenant.", example = "Acme Store") String tenantName,
 		@Schema(description = "Slug of the owning tenant.", example = "acme-store") String tenantSlug,
-		@Schema(description = "Who asked: API_KEY (the tenant's own key) or PLATFORM_USER (staff). Which key or user is not exposed here; "
-				+ "a staff request is in the audit trail.", example = "PLATFORM_USER") RequesterKind requestedByKind) {
+		@Schema(description = "Who asked: API_KEY (the tenant's own key), TENANT_USER (a user of the tenant portal) or PLATFORM_USER (staff). "
+				+ "Which key or user is not exposed here; a staff request is in the audit trail.", example = "PLATFORM_USER") RequesterKind requestedByKind) {
 
 	public static AdminRefundResponse from(AdminRefundRow r) {
 		return new AdminRefundResponse(r.publicId(), r.transactionPublicId(), r.amount(), BillingConstants.CURRENCY, r.status(),
