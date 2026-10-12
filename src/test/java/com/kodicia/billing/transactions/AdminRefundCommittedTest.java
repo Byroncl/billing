@@ -133,7 +133,7 @@ public class AdminRefundCommittedTest extends RefundTestSupport {
 
 		assertThat(count("refunds")).isZero();
 		assertThat(count("outbox_jobs")).isZero();
-		assertThat(jdbc.queryForObject("select result_code from admin_audit_log", String.class)).isEqualTo("STATE_NOT_ALLOWED");
+		assertThat(jdbc.queryForObject("select result_code from admin_audit_log", String.class)).isEqualTo("TRANSACTION_NOT_APPROVED");
 	}
 
 	@Test

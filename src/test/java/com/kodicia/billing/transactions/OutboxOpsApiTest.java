@@ -413,8 +413,8 @@ public class OutboxOpsApiTest extends ViewsTestSupport {
 			assertProblem(act(job, "retry"), 409, ONLY_PENDING_OR_DEAD_RETRY);
 			assertThat(row(job)).isEqualTo(before);
 		}
-		assertThat(audit()).hasSize(3).allSatisfy(r -> assertThat(r).containsEntry("action", "OUTBOX_RETRY")
-				.containsEntry("result_code", "STATE_NOT_ALLOWED"));
+		assertThat(audit()).extracting(r -> r.get("action")).containsOnly("OUTBOX_RETRY");
+		assertThat(audit()).extracting(r -> r.get("result_code")).containsExactly("JOB_DONE", "JOB_PROCESSING", "JOB_SKIPPED");
 	}
 
 	@Test
@@ -470,8 +470,8 @@ public class OutboxOpsApiTest extends ViewsTestSupport {
 			assertProblem(act(job, "cancel"), 409, ONLY_PENDING_OR_DEAD_CANCEL);
 			assertThat(row(job)).isEqualTo(before);
 		}
-		assertThat(audit()).hasSize(3).allSatisfy(r -> assertThat(r).containsEntry("action", "OUTBOX_CANCEL")
-				.containsEntry("result_code", "STATE_NOT_ALLOWED"));
+		assertThat(audit()).extracting(r -> r.get("action")).containsOnly("OUTBOX_CANCEL");
+		assertThat(audit()).extracting(r -> r.get("result_code")).containsExactly("JOB_DONE", "JOB_PROCESSING", "JOB_SKIPPED");
 	}
 
 	// ---------------- audit list ----------------
@@ -491,7 +491,7 @@ public class OutboxOpsApiTest extends ViewsTestSupport {
 		assertThat(names(newest)).containsExactlyInAnyOrder("action", "targetType", "targetPublicId", "resultCode", "occurredAt",
 				"actor");
 		assertThat(newest.get("action").asString()).isEqualTo("OUTBOX_RETRY");
-		assertThat(newest.get("resultCode").asString()).isEqualTo("STATE_NOT_ALLOWED");
+		assertThat(newest.get("resultCode").asString()).isEqualTo("JOB_DONE");
 		assertThat(newest.get("targetType").asString()).isEqualTo("OUTBOX_JOB");
 		assertThat(newest.get("targetPublicId").asString()).isEqualTo(d.j4().getPublicId().toString());
 		assertThat(names(newest.get("actor"))).containsExactlyInAnyOrder("publicId", "name");

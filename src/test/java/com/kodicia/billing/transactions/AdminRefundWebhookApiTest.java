@@ -202,14 +202,24 @@ public class AdminRefundWebhookApiTest extends RefundWebhookCommittedSupport {
 	}
 
 	@Test
-	void aRefundWithoutAFinishedWebhookJobIs409AndAuditedAsStateNotAllowed() throws Exception {
+	void aRefundThatIsNotFinalIs409AndAuditedAsRefundNotFinal() throws Exception {
 		Refund notFinal = refundOf(unconfigured());
-		jdbc.update("delete from outbox_jobs where type = ? and aggregate_id = ?", TYPE, notFinal.getId());
 
 		assertProblem(redeliver(superAdmin(), notFinal.getPublicId()), 409, NOT_REDELIVERABLE);
 
-		assertThat(audit()).extracting(r -> r.get("result_code")).containsExactly("STATE_NOT_ALLOWED");
+		assertThat(audit()).extracting(r -> r.get("result_code")).containsExactly("REFUND_NOT_FINAL");
 		assertThat(audit().get(0)).containsEntry("target_type", "REFUND");
+	}
+
+	@Test
+	void aFinalRefundWithoutAWebhookJobIs409AndAuditedAsNoWebhookJob() throws Exception {
+		Refund refund = refundOf(unconfigured());
+		drain();
+		jdbc.update("delete from outbox_jobs where type = ? and aggregate_id = ?", TYPE, refund.getId());
+
+		assertProblem(redeliver(superAdmin(), refund.getPublicId()), 409, NOT_REDELIVERABLE);
+
+		assertThat(audit()).extracting(r -> r.get("result_code")).containsExactly("NO_WEBHOOK_JOB");
 	}
 
 	@Test
@@ -221,6 +231,7 @@ public class AdminRefundWebhookApiTest extends RefundWebhookCommittedSupport {
 		assertProblem(redeliver(superAdmin(), refund.getPublicId()), 409, NOT_REDELIVERABLE);
 
 		assertThat(jobStatus(TYPE, refund.getId())).isEqualTo("SKIPPED");
+		assertThat(audit()).extracting(r -> r.get("result_code")).containsExactly("JOB_SKIPPED");
 	}
 
 	@Test

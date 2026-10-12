@@ -1,0 +1,11 @@
+-- Finer refusal codes in the staff audit trail (T-obs 2). Valid on H2 and PostgreSQL.
+--
+-- V25 restricted "result_code" to a list of six values with ck_admin_audit_log_result_code. A refusal such as "the webhook job was
+-- skipped" or "the refund is not final yet" used to share the generic STATE_NOT_ALLOWED because the list could not grow without a
+-- migration. The list CHECK is dropped and NOT replaced, in any form, following V30: a list hard-coded here would silently refuse
+-- the codes a later feature adds. The Java enum AuditResult is now the single list of accepted codes, covered by tests (every code
+-- fits the 30 characters of the column and inserts). The column stays NOT NULL and VARCHAR(30).
+--
+-- Existing rows are untouched and keep their meaning: OK, STATE_NOT_ALLOWED, TRANSACTION_FINAL, TRANSACTION_NOT_FINAL,
+-- JOB_IN_FLIGHT and RATE_LIMITED are still valid codes; only rows written from now on may carry the finer ones.
+ALTER TABLE admin_audit_log DROP CONSTRAINT ck_admin_audit_log_result_code;

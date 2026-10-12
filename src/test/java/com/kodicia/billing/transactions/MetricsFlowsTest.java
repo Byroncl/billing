@@ -241,7 +241,7 @@ public class MetricsFlowsTest extends PayphoneTestSupport {
 		assertThat(opsService.retry(job.getPublicId(), staff.getPublicId()).result()).isEqualTo(AuditResult.OK);
 		assertThat(opsService.cancel(job.getPublicId(), staff.getPublicId()).result()).isEqualTo(AuditResult.OK);
 		assertThat(opsService.cancel(job.getPublicId(), staff.getPublicId()).result())
-				.isEqualTo(AuditResult.STATE_NOT_ALLOWED);
+				.isEqualTo(AuditResult.JOB_SKIPPED);
 
 		assertThat(counter("kodicia.admin.actions", "action", "OUTBOX_RETRY")).isEqualTo(retries + 1);
 		assertThat(counter("kodicia.admin.actions", "action", "OUTBOX_CANCEL")).as("the refused cancel is not counted")

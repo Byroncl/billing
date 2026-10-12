@@ -59,7 +59,7 @@ public class AdminRefundService {
 		}
 		catch (RefundRefusedException refused) {
 			transactionTemplate.executeWithoutResult(status -> audit.record(actor, AdminAction.REFUND_REQUEST,
-					AuditTargetType.TRANSACTION, transactionPublicId, AuditResult.STATE_NOT_ALLOWED));
+					AuditTargetType.TRANSACTION, transactionPublicId, AuditResult.forRefundRefusal(refused.refusal())));
 			throw refused;
 		}
 	}

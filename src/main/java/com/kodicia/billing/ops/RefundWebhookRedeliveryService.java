@@ -101,11 +101,17 @@ public class RefundWebhookRedeliveryService {
 		return refunds.findByPublicId(publicId).orElseThrow(RefundNotFoundException::new);
 	}
 
-	/** The rules, in order: a job that finished, the limit; then the reset. */
+	/** The rules, in order: a final refund, a job that exists and was not skipped, a job that finished, the limit; then the reset. */
 	private Redelivery attempt(Refund refund) {
 		OutboxJob job = jobs.findByTypeAndAggregateId(RefundWebhookJobHandler.TYPE, refund.getId()).orElse(null);
-		if (job == null || job.getStatus() == OutboxStatus.SKIPPED) {
-			return refused(refund, AuditResult.STATE_NOT_ALLOWED);
+		if (!refund.getStatus().isFinal()) {
+			return refused(refund, AuditResult.REFUND_NOT_FINAL);
+		}
+		if (job == null) {
+			return refused(refund, AuditResult.NO_WEBHOOK_JOB);
+		}
+		if (job.getStatus() == OutboxStatus.SKIPPED) {
+			return refused(refund, AuditResult.JOB_SKIPPED);
 		}
 		if (job.getStatus() == OutboxStatus.PENDING || job.getStatus() == OutboxStatus.PROCESSING) {
 			return refused(refund, AuditResult.JOB_IN_FLIGHT);
