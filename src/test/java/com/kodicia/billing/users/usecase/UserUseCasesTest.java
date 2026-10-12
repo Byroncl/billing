@@ -34,6 +34,8 @@ class UserUseCasesTest {
 	UserService userService;
 	@Mock
 	com.kodicia.billing.roles.service.UserRoleAdminService roles;
+	@Mock
+	com.kodicia.billing.roles.service.LastTenantOwnerGuard lastOwner;
 
 	private static User ana() {
 		return User.create(7L, "ana@example.com", "HASH", "Ana", "Lopez", "555", "http://p/a.png");
@@ -151,13 +153,14 @@ class UserUseCasesTest {
 	@Test
 	void deactivateAndActivateAreIdempotent() {
 		User user = ana();
+		when(userService.findForUpdateOrThrow(TENANT, user.getPublicId())).thenReturn(user);
 		when(userService.findOrThrow(TENANT, user.getPublicId())).thenReturn(user);
 
-		new DeactivateUser(userService).execute(TENANT, user.getPublicId());
+		new DeactivateUser(userService, lastOwner).execute(TENANT, user.getPublicId());
 		assertThat(user.isActive()).isFalse();
 		verify(userService).save(user);
 
-		new DeactivateUser(userService).execute(TENANT, user.getPublicId());
+		new DeactivateUser(userService, lastOwner).execute(TENANT, user.getPublicId());
 		verify(userService, org.mockito.Mockito.times(1)).save(user);
 
 		new ActivateUser(userService).execute(TENANT, user.getPublicId());
@@ -171,14 +174,15 @@ class UserUseCasesTest {
 	@Test
 	void blockAndUnblockAreIdempotentAndIndependentFromActive() {
 		User user = ana();
+		when(userService.findForUpdateOrThrow(TENANT, user.getPublicId())).thenReturn(user);
 		when(userService.findOrThrow(TENANT, user.getPublicId())).thenReturn(user);
 
-		new BlockUser(userService).execute(TENANT, user.getPublicId());
+		new BlockUser(userService, lastOwner).execute(TENANT, user.getPublicId());
 		assertThat(user.isBlocked()).isTrue();
 		assertThat(user.isActive()).isTrue();
 		verify(userService, org.mockito.Mockito.times(1)).save(user);
 
-		new BlockUser(userService).execute(TENANT, user.getPublicId());
+		new BlockUser(userService, lastOwner).execute(TENANT, user.getPublicId());
 		verify(userService, org.mockito.Mockito.times(1)).save(user);
 
 		new UnblockUser(userService).execute(TENANT, user.getPublicId());
@@ -192,9 +196,9 @@ class UserUseCasesTest {
 	@Test
 	void stateChangeOnUserOfAnotherTenantPropagatesNotFound() {
 		UUID id = UUID.randomUUID();
-		when(userService.findOrThrow(TENANT, id)).thenThrow(new UserNotFoundException(id));
+		when(userService.findForUpdateOrThrow(TENANT, id)).thenThrow(new UserNotFoundException(id));
 
-		assertThatThrownBy(() -> new BlockUser(userService).execute(TENANT, id))
+		assertThatThrownBy(() -> new BlockUser(userService, lastOwner).execute(TENANT, id))
 				.isInstanceOf(UserNotFoundException.class);
 		verify(userService, never()).save(any());
 	}

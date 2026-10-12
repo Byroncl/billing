@@ -36,10 +36,19 @@ class AuthFilterConfig {
 
 	@Bean
 	FilterRegistrationBean<TenantAuthenticationFilter> tenantAuthenticationFilter(
-			ObjectProvider<AccessTokenVerifier> verifier, ObjectProvider<TenantUserLookup> users) {
+			ObjectProvider<AccessTokenVerifier> verifier, ObjectProvider<TenantUserLookup> users,
+			ObjectProvider<TenantCors> cors) {
 		FilterRegistrationBean<TenantAuthenticationFilter> bean = new FilterRegistrationBean<>(
-				new TenantAuthenticationFilter(verifier, users));
+				new TenantAuthenticationFilter(verifier, users, cors));
 		bean.setOrder(TENANT_ORDER);
+		return bean;
+	}
+
+	/** Before the tenant authentication: a preflight carries no token. Disjoint from the checkout preflight (9) by path. */
+	@Bean
+	FilterRegistrationBean<TenantCorsPreflightFilter> tenantCorsPreflightFilter() {
+		FilterRegistrationBean<TenantCorsPreflightFilter> bean = new FilterRegistrationBean<>(new TenantCorsPreflightFilter());
+		bean.setOrder(9);
 		return bean;
 	}
 

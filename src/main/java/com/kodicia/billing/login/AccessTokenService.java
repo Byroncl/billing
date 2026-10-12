@@ -67,7 +67,7 @@ public class AccessTokenService implements AccessTokenVerifier {
 		this.clock = clock;
 	}
 
-	private static byte[] decodeSecret(String base64Secret) {
+	static byte[] decodeSecret(String base64Secret) {
 		if (base64Secret == null || base64Secret.isBlank()) {
 			throw new IllegalStateException(INVALID_SECRET);
 		}
@@ -99,7 +99,8 @@ public class AccessTokenService implements AccessTokenVerifier {
 			SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.HS256).type(JOSEObjectType.JWT).build(),
 					claims.build());
 			jwt.sign(new MACSigner(secret));
-			return new IssuedAccessToken(jwt.serialize(), ttl.toSeconds(), principal.kind(), principal.subject());
+			return new IssuedAccessToken(jwt.serialize(), ttl.toSeconds(), principal.kind(), principal.subject(),
+					principal.tenantPublicId());
 		} catch (JOSEException e) {
 			throw new IllegalStateException("Access token signing failed");
 		}

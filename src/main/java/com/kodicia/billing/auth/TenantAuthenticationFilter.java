@@ -47,10 +47,18 @@ public class TenantAuthenticationFilter extends OncePerRequestFilter {
 
 	private final ObjectProvider<AccessTokenVerifier> verifier;
 	private final ObjectProvider<TenantUserLookup> users;
+	private final ObjectProvider<TenantCors> cors;
 
 	public TenantAuthenticationFilter(ObjectProvider<AccessTokenVerifier> verifier, ObjectProvider<TenantUserLookup> users) {
+		this(verifier, users, null);
+	}
+
+	/** {@code cors} (may be null) adds the per-tenant CORS headers once the user is known to be live. */
+	public TenantAuthenticationFilter(ObjectProvider<AccessTokenVerifier> verifier, ObjectProvider<TenantUserLookup> users,
+			ObjectProvider<TenantCors> cors) {
 		this.verifier = verifier;
 		this.users = users;
+		this.cors = cors;
 	}
 
 	/** True when the request is under the tenant prefix (after normalization), or its path is a malformed escape. */
@@ -108,6 +116,10 @@ public class TenantAuthenticationFilter extends OncePerRequestFilter {
 			return;
 		}
 		request.setAttribute(TenantContext.ATTRIBUTE, principal.get());
+		TenantCors tenantCors = cors == null ? null : cors.getIfAvailable();
+		if (tenantCors != null) {
+			tenantCors.apply(request, response, principal.get().tenantId());
+		}
 		chain.doFilter(request, response);
 	}
 

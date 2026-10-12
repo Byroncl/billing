@@ -51,9 +51,27 @@ bash "$E2E_DIR/scenario12-roles-permissions.sh" || rc5=$?
 rc6=0
 bash "$E2E_DIR/scenario13-tenant-portal.sh" || rc6=$?
 
-if [[ $rc1 == 0 && $rc2 == 0 && $rc3 == 0 && $rc4 == 0 && $rc5 == 0 && $rc6 == 0 ]]; then
-  echo "E2E: all 13 scenarios passed"
+# Scenario 14 (bash and curl, tenant-portal-v1 T1: refunds through the tenant portal) runs after scenario 13 with the same needs
+# (platform login, tenant login, the fake Payphone). It creates its own tenants, users and refunds with unique names and deactivates
+# the users at the end. It always runs; any FAIL makes the exit code non-zero.
+rc7=0
+bash "$E2E_DIR/scenario14-tenant-refunds.sh" || rc7=$?
+
+# Scenario 15 (bash and curl, tenant-portal-v1 T3: refresh token and per-tenant CORS) runs after scenario 14 with the same needs
+# (platform login, tenant login). It creates its own tenants and users with unique names and deactivates the users at the end. It
+# always runs; any FAIL makes the exit code non-zero.
+rc8=0
+bash "$E2E_DIR/scenario15-tenant-session.sh" || rc8=$?
+
+# Scenario 16 (bash and curl, tenant-portal-v1 T2: users and roles from the portal, last-OWNER rule) runs after scenario 15. It
+# creates its own tenants and users with unique names, deactivates every user but the sole OWNER of each tenant (the rule forbids
+# it) and always runs; any FAIL makes the exit code non-zero.
+rc9=0
+bash "$E2E_DIR/scenario16-tenant-users.sh" || rc9=$?
+
+if [[ $rc1 == 0 && $rc2 == 0 && $rc3 == 0 && $rc4 == 0 && $rc5 == 0 && $rc6 == 0 && $rc7 == 0 && $rc8 == 0 && $rc9 == 0 ]]; then
+  echo "E2E: all 16 scenarios passed"
   exit 0
 fi
-echo "E2E: FAILED (phase 1 exit code $rc1, phase 2 exit code $rc2, scenario 10 exit code $rc3, scenario 11 exit code $rc4, scenario 12 exit code $rc5, scenario 13 exit code $rc6)"
+echo "E2E: FAILED (phase 1 exit code $rc1, phase 2 exit code $rc2, scenario 10 exit code $rc3, scenario 11 exit code $rc4, scenario 12 exit code $rc5, scenario 13 exit code $rc6, scenario 14 exit code $rc7, scenario 15 exit code $rc8, scenario 16 exit code $rc9)"
 exit 1
