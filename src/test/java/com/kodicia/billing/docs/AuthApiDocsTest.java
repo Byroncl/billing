@@ -38,13 +38,15 @@ class AuthApiDocsTest {
 	}
 
 	@Test
-	void authGroupHoldsExactlyTheTwoLoginEndpointsWithoutAnySecurity() throws Exception {
+	void authGroupHoldsExactlyTheLoginAndRefreshEndpointsWithoutAnySecurity() throws Exception {
 		JsonNode auth = doc("auth");
 		assertThat(auth.get("openapi").asString()).startsWith("3.");
 		assertThat(auth.get("info").get("title").asString()).isEqualTo("Kodicia Billing API");
-		assertThat(paths(auth)).containsExactlyInAnyOrder("/api/v1/auth/platform/login", "/api/v1/auth/tenant/login");
+		assertThat(paths(auth)).containsExactlyInAnyOrder("/api/v1/auth/platform/login", "/api/v1/auth/tenant/login",
+				"/api/v1/auth/tenant/refresh");
 
-		for (String path : List.of("~1api~1v1~1auth~1platform~1login", "~1api~1v1~1auth~1tenant~1login")) {
+		for (String path : List.of("~1api~1v1~1auth~1platform~1login", "~1api~1v1~1auth~1tenant~1login",
+				"~1api~1v1~1auth~1tenant~1refresh")) {
 			JsonNode op = auth.at("/paths/" + path + "/post");
 			assertThat(op.isMissingNode()).isFalse();
 			assertThat(op.path("summary").asString()).isNotBlank();
@@ -66,10 +68,14 @@ class AuthApiDocsTest {
 		JsonNode schemas = doc("auth").at("/components/schemas");
 		List<String> response = new ArrayList<>();
 		schemas.at("/LoginResponse/properties").propertyNames().forEach(response::add);
-		assertThat(response).containsExactlyInAnyOrder("accessToken", "tokenType", "expiresIn", "kind", "subject");
+		assertThat(response).containsExactlyInAnyOrder("accessToken", "tokenType", "expiresIn", "kind", "subject", "refreshToken",
+				"refreshExpiresIn");
 		List<String> request = new ArrayList<>();
 		schemas.at("/LoginRequest/properties").propertyNames().forEach(request::add);
 		assertThat(request).containsExactlyInAnyOrder("email", "password");
+		List<String> refresh = new ArrayList<>();
+		schemas.at("/RefreshRequest/properties").propertyNames().forEach(refresh::add);
+		assertThat(refresh).containsExactly("refreshToken");
 		assertThat(schemas.at("/ProblemDetail").isMissingNode()).isFalse();
 	}
 

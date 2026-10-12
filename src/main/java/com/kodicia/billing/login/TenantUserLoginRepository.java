@@ -18,6 +18,9 @@ public interface TenantUserLoginRepository extends Repository<User, Long> {
 	/** Exact match on the stored email (the users module stores it as given). */
 	Optional<User> findByEmail(String email);
 
+	/** The user of a portal session (login and refresh); the public id never changes. */
+	Optional<User> findByPublicId(java.util.UUID publicId);
+
 	/** Does not touch the version, so a concurrent login never conflicts with an administrative update. */
 	@Transactional
 	@Modifying(flushAutomatically = true, clearAutomatically = true)

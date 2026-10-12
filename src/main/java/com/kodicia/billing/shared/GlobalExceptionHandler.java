@@ -103,6 +103,13 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 				com.kodicia.billing.login.InvalidCredentialsException.DETAIL);
 	}
 
+	/** Every refresh failure is this one fixed response: the cause is never reported. */
+	@ExceptionHandler(com.kodicia.billing.login.InvalidRefreshTokenException.class)
+	ProblemDetail handleInvalidRefreshToken(com.kodicia.billing.login.InvalidRefreshTokenException ex) {
+		return ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED,
+				com.kodicia.billing.login.InvalidRefreshTokenException.DETAIL);
+	}
+
 	@ExceptionHandler(com.kodicia.billing.platform.domain.PlatformUserNotFoundException.class)
 	ProblemDetail handlePlatformUserNotFound(com.kodicia.billing.platform.domain.PlatformUserNotFoundException ex) {
 		return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, ex.getMessage());

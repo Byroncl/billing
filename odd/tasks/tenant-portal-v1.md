@@ -14,7 +14,8 @@ Extend the tenant portal (`/api/v1/tenant/**`) with refunds, self-service user/r
 ## Tasks
 - [x] T1 T35b-tenant: tenant refund endpoints guarded by TenantPermissionGuard, reusing RefundService, plus e2e scenario in dev-tools/e2e. Route: delegated writer. (Needed V31, authorized by the orchestrator: widens ck_refunds_requested_by_kind with TENANT_USER.)
 - [ ] T2 Last-OWNER rule for tenant users; tenant admins manage their own users/roles from the portal (permission-guarded, audited).
-- [ ] T3 CORS (per-tenant allowedOrigins) and refresh token for the portal.
+- [x] T3 CORS (per-tenant allowedOrigins) and refresh token for the portal. Stateless refresh token (derived signing key, rotation, session limit, password fingerprint), no migration. Route: delegated writer.
+- [ ] T5 (follow-up, needs a migration) Refresh token revocation and reuse detection: a `refresh_tokens` table (jti hash, user, family, revoked_at, replaced_by) and a logout endpoint; the stateless T3 design cannot revoke one token or detect reuse.
 
 ## Progress / evidence
 ### T1 evidence (uncommitted in the working tree; the parent commits)

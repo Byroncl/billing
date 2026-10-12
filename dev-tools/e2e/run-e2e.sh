@@ -57,9 +57,15 @@ bash "$E2E_DIR/scenario13-tenant-portal.sh" || rc6=$?
 rc7=0
 bash "$E2E_DIR/scenario14-tenant-refunds.sh" || rc7=$?
 
-if [[ $rc1 == 0 && $rc2 == 0 && $rc3 == 0 && $rc4 == 0 && $rc5 == 0 && $rc6 == 0 && $rc7 == 0 ]]; then
-  echo "E2E: all 14 scenarios passed"
+# Scenario 15 (bash and curl, tenant-portal-v1 T3: refresh token and per-tenant CORS) runs after scenario 14 with the same needs
+# (platform login, tenant login). It creates its own tenants and users with unique names and deactivates the users at the end. It
+# always runs; any FAIL makes the exit code non-zero.
+rc8=0
+bash "$E2E_DIR/scenario15-tenant-session.sh" || rc8=$?
+
+if [[ $rc1 == 0 && $rc2 == 0 && $rc3 == 0 && $rc4 == 0 && $rc5 == 0 && $rc6 == 0 && $rc7 == 0 && $rc8 == 0 ]]; then
+  echo "E2E: all 15 scenarios passed"
   exit 0
 fi
-echo "E2E: FAILED (phase 1 exit code $rc1, phase 2 exit code $rc2, scenario 10 exit code $rc3, scenario 11 exit code $rc4, scenario 12 exit code $rc5, scenario 13 exit code $rc6, scenario 14 exit code $rc7)"
+echo "E2E: FAILED (phase 1 exit code $rc1, phase 2 exit code $rc2, scenario 10 exit code $rc3, scenario 11 exit code $rc4, scenario 12 exit code $rc5, scenario 13 exit code $rc6, scenario 14 exit code $rc7, scenario 15 exit code $rc8)"
 exit 1
