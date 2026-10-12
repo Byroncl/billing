@@ -14,7 +14,7 @@ throwaway.
 | `up.sh`, `seed.sh`, `run-e2e.sh`, `demo.sh`, `down.sh` | The sequence (see below). |
 | `seed-real.sh` | For YOU only: seeds your own stack against the real Payphone. The harness never runs it. |
 | `driver.mjs`, `jsonx.mjs`, `lib.sh` | The scenario driver (node), a tiny JSON helper (no `jq` needed) and shared shell helpers. |
-| `scenario10-support-tools.sh`, `scenario11-refunds.sh`, `scenario12-roles-permissions.sh`, `scenario13-tenant-portal.sh` | The four bash and curl scenarios run by `run-e2e.sh` after the driver. |
+| `scenario10-support-tools.sh`, `scenario11-refunds.sh`, `scenario12-roles-permissions.sh`, `scenario13-tenant-portal.sh`, `scenario14-tenant-refunds.sh`, `scenario15-tenant-session.sh`, `scenario16-tenant-users.sh` | The seven bash and curl scenarios run by `run-e2e.sh` after the driver. |
 | `.env.e2e`, `.session.json`, `.demo.pid` | Generated, mode 600, git-ignored, deleted by `down.sh`. |
 
 Ports, all on `127.0.0.1` only: database `5434`, application `8082`, fake Payphone `8090`, demo page `8099`.
@@ -27,7 +27,7 @@ Container names: `kodicia-e2e-db`, `kodicia-e2e-app`, `kodicia-e2e-payphone-fake
 ```
 bash dev-tools/e2e/up.sh        # check ports, generate .env.e2e, build, start, wait until healthy
 bash dev-tools/e2e/seed.sh      # tenant, settings, API key, PAYPHONE gateway (fake credentials), .session.json
-bash dev-tools/e2e/run-e2e.sh   # 13 scenarios (1 to 9 node, 10 to 13 bash), PASS/FAIL per line, exit code 1 on any FAIL (about 4 min; recreates the app container once)
+bash dev-tools/e2e/run-e2e.sh   # 16 scenarios (1 to 9 node, 10 to 16 bash), PASS/FAIL per line, exit code 1 on any FAIL (about 4 min; recreates the app container once)
 bash dev-tools/e2e/demo.sh      # optional: serve the widget demo page and print api-base, public key and a fresh token
 bash dev-tools/e2e/down.sh      # stop the demo, remove containers, network, volume and generated files
 ```
@@ -155,7 +155,7 @@ header must be sent) and a stub window.
    Staff flow (T35b, same script, section 9b): it creates SUPPORT and FINANCE platform users and checks, on `/api/v1/admin/**`, the
    SUPER_ADMIN refund (202, `PLATFORM_USER`, tenant fields, replay, `COMPLETED`, admin `refundedAmount`, second 409), SUPPORT and
    READ_ONLY (read 200, write 403 `refunds:write`), FINANCE refund, tenant API keys refused, the list filters and the
-   `REFUND_REQUEST` audit trail (refusal `STATE_NOT_ALLOWED`, no row for the replay, actor by public id and name).
+   `REFUND_REQUEST` audit trail (refusal `AMOUNT_EXCEEDS_REFUNDABLE`, no row for the replay, actor by public id and name).
 12. EXTRA, roles and permissions (T40b2), `scenario12-roles-permissions.sh` (bash and curl only, run by `run-e2e.sh` last, after scenario 10;
    after scenario 11). It logs in as the harness admin with a bounded retry on `429` (honouring `Retry-After`, capped at 70 s, six
    attempts, because scenario 8 may have emptied the per-IP login bucket) and creates its OWN users and roles with a unique name

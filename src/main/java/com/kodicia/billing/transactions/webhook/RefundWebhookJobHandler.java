@@ -14,11 +14,13 @@ import com.kodicia.billing.transactions.repository.RefundRepository;
 import com.kodicia.billing.transactions.repository.TransactionRepository;
 import com.kodicia.billing.transactions.webhook.SignedWebhookPoster.Attempt;
 import java.math.RoundingMode;
+import java.time.Duration;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.UUID;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -28,9 +30,10 @@ import tools.jackson.databind.json.JsonMapper;
  * ({@link SignedWebhookPoster}: the tenant's URL and secret, the SSRF policy with the host pinned, the signature, the
  * {@code Kodicia-Event-Id} that stays the same on every attempt), only the body differs. Runs outside any database transaction.
  *
- * <p>No refund and not final (or the status does not match the event) => SKIPPED. A refund delivery is NOT written to the delivery
- * log of the transaction webhooks (its event type is limited to {@code transaction.*} and it references a transaction); the shared
- * delivery metric counts it. The unsigned {@code Kodicia-Redelivery: true} hint is set from the second attempt of the job on.
+ * <p>No refund and not final (or the status does not match the event) => SKIPPED (nothing logged). Every other decision is one row of
+ * the refund delivery log ({@code refund_webhook_deliveries}, V32; a separate table because the transaction log is bound to a
+ * transaction) and is counted by the shared delivery metric. The unsigned {@code Kodicia-Redelivery: true} hint is set whenever
+ * the log already holds an earlier attempt of the refund (a redelivery resets the job's own attempt counter, so the log is the memory).
  * The failure code in the body is the refund's fixed code, never provider text.
  */
 @Component
@@ -41,14 +44,19 @@ public class RefundWebhookJobHandler implements OutboxJobHandler {
 	private final RefundRepository refunds;
 	private final TransactionRepository transactions;
 	private final SignedWebhookPoster poster;
+	private final RefundWebhookDeliveryLog deliveryLog;
+	private final Clock clock;
 	private final JsonMapper json = JsonMapper.builder().build();
 
 	public RefundWebhookJobHandler(RefundRepository refunds, TransactionRepository transactions,
 			TenantSettingsRepository settings, CredentialsCipher cipher, HostResolver resolver, WebhookSender sender,
-			WebhookProperties properties, Clock clock) {
+			WebhookProperties properties, Clock clock,
+			RefundWebhookDeliveryLog deliveryLog) {
 		this.refunds = refunds;
 		this.transactions = transactions;
 		this.poster = new SignedWebhookPoster(settings, cipher, resolver, sender, properties, clock);
+		this.clock = clock;
+		this.deliveryLog = deliveryLog;
 	}
 
 	@Override
@@ -58,9 +66,29 @@ public class RefundWebhookJobHandler implements OutboxJobHandler {
 
 	@Override
 	public JobOutcome handle(OutboxJob job) {
+		long started = System.nanoTime();
 		Attempt attempt = deliver(job);
 		KodiciaMetrics.webhookDelivery(SignedWebhookPoster.metricResult(attempt.job()));
+		record(job, attempt, started);
 		return attempt.job();
+	}
+
+	/** One log entry per attempt, in its own short transaction. Nothing that goes wrong here may reach the delivery. */
+	private void record(OutboxJob job, Attempt attempt, long startedNanos) {
+		if (attempt.logged() == null) {
+			return;
+		}
+		try {
+			Map<String, Object> payload = job.getPayload();
+			Integer status = attempt.httpStatus() != null && attempt.httpStatus() >= 100 && attempt.httpStatus() <= 599
+					? attempt.httpStatus() : null;
+			deliveryLog.record(new RefundDeliveryAttempt(job.getAggregateId(), UUID.fromString((String) payload.get("eventId")),
+					(String) payload.get("type"), attempt.logged(), status,
+					Duration.ofNanos(System.nanoTime() - startedNanos).toMillis(), clock.instant()));
+		}
+		catch (RuntimeException e) {
+			// Deliberately nothing: a failure to log is not a failure of the delivery, and the message could hold a value.
+		}
 	}
 
 	private Attempt deliver(OutboxJob job) {
@@ -83,7 +111,17 @@ public class RefundWebhookJobHandler implements OutboxJobHandler {
 		}
 		return poster.post(refund.getTenantId(), (String) eventId,
 				() -> body((String) eventId, (String) eventType, (String) createdAt, refund, transaction),
-				() -> job.getAttempts() > 0);
+				() -> previousAttemptLogged(refund.getId()));
+	}
+
+	/** Whether the delivery log already holds an attempt of this event. A log that cannot answer counts as "no". */
+	private boolean previousAttemptLogged(Long refundId) {
+		try {
+			return deliveryLog.hasPreviousAttempt(refundId);
+		}
+		catch (RuntimeException e) {
+			return false;
+		}
 	}
 
 	/** The exact bytes that are signed and sent. Public ids and fixed codes only: no internal ids, no secrets, no URLs. */

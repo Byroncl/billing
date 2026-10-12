@@ -28,7 +28,8 @@ import tools.jackson.databind.ObjectMapper;
  * transaction as a REFUND_WEBHOOK job (the refund is the aggregate, so a refund never competes with the transaction's own WEBHOOK
  * job for the unique (type, aggregate) key), delivered through the SAME signing, SSRF guard and headers as the transaction
  * webhooks. The delivery log of the transaction webhooks cannot hold refund events (its event type is limited to transaction.*
- * and it references a transaction), so refund deliveries are NOT logged there: only the shared delivery metric counts them.
+ * and it references a transaction), so refund deliveries are NOT logged there: they have their own log (V32, see
+ * RefundWebhookDeliveryLogTest).
  */
 public class RefundWebhookTest extends RefundTestSupport {
 
@@ -179,7 +180,7 @@ public class RefundWebhookTest extends RefundTestSupport {
 	}
 
 	@Test
-	void aFailedAttemptIsRetriedWithTheSameEventIdAndTheRedeliveryHint() throws Exception {
+	void aFailedAttemptIsRetriedWithTheSameEventId() throws Exception {
 		Merchant m = configured();
 		Transaction t = approved(m, "25.00");
 		Refund refund = fullRefund(m, t);
@@ -195,7 +196,7 @@ public class RefundWebhookTest extends RefundTestSupport {
 		drain();
 
 		assertThat(sender.requests).hasSize(2);
-		assertThat(sender.requests.get(1).headers()).containsEntry("Kodicia-Redelivery", "true");
+		// The Kodicia-Redelivery hint follows the delivery log, which needs real commits: RefundWebhookDeliveryLogTest covers it.
 		assertThat(sender.requests.get(1).headers().get("Kodicia-Event-Id"))
 				.isEqualTo(sender.requests.get(0).headers().get("Kodicia-Event-Id"));
 		assertThat(WebhookSigner.verify(SECRET, sender.requests.get(1).headers().get("Kodicia-Signature"),

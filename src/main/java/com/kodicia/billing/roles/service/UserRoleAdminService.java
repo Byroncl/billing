@@ -14,12 +14,14 @@ import com.kodicia.billing.roles.domain.SystemRoles;
 import com.kodicia.billing.roles.repository.RoleAssignmentRepository;
 import com.kodicia.billing.roles.repository.RoleAssignmentRepository.TenantUserRef;
 import com.kodicia.billing.roles.repository.RoleRepository;
+import com.kodicia.billing.users.repository.UserRepository;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -35,7 +37,7 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <p><b>The last SUPER_ADMIN rule.</b> A platform user's role change that removes SUPER_ADMIN from an ACTIVE holder runs
  * {@link LastSuperAdminGuard#protect} after the row of that user has been locked (see the guard for the lock order and why).
- * Tenant users have no such rule.
+ * A tenant user's role change that removes OWNER from an ACTIVE owner runs {@link LastTenantOwnerGuard#protect} the same way (per tenant).
  */
 @Service
 public class UserRoleAdminService {
@@ -45,14 +47,23 @@ public class UserRoleAdminService {
 	private final LastSuperAdminGuard lastSuperAdmin;
 	private final AdminAuditService audit;
 	private final PlatformUserRepository platformUsers;
+	private final LastTenantOwnerGuard lastOwner;
+	private final UserRepository tenantUsers;
 
 	public UserRoleAdminService(RoleRepository roles, RoleAssignmentRepository assignments, LastSuperAdminGuard lastSuperAdmin,
-			AdminAuditService audit, PlatformUserRepository platformUsers) {
+			AdminAuditService audit, PlatformUserRepository platformUsers, LastTenantOwnerGuard lastOwner,
+			UserRepository tenantUsers) {
 		this.roles = roles;
 		this.assignments = assignments;
 		this.lastSuperAdmin = lastSuperAdmin;
 		this.audit = audit;
 		this.platformUsers = platformUsers;
+		this.lastOwner = lastOwner;
+		this.tenantUsers = tenantUsers;
+	}
+
+	/** What a tenant role replacement really did: the roles held afterwards and the ones actually added and removed. */
+	public record TenantRoleChange(List<Role> roles, List<Role> added, List<Role> removed) {
 	}
 
 	// ---------------------------------------------------------------------------------------------- reads
@@ -106,23 +117,55 @@ public class UserRoleAdminService {
 			Collection<UUID> roleIds) {
 		Long actor = audit.actorId(actorPublicId);
 		TenantUserRef ref = assignments.tenantUserRef(tenantPublicId, userPublicId).orElseThrow(RoleUserNotFoundException::new);
+		return changeTenantRoles(ref, userPublicId, roleIds, (added, removed) -> {
+		}, (action, role) -> audit.record(actor, action, AuditTargetType.TENANT_USER, userPublicId, role.publicId(),
+				AuditResult.OK)).roles();
+	}
+
+	/**
+	 * The same, asked by a user of the tenant itself (the tenant portal): no staff audit row (the audit trail is staff-only; the
+	 * portal service logs and counts the change instead). {@code precondition} sees the roles to be added and removed BEFORE
+	 * anything is written and may refuse by throwing.
+	 */
+	@Transactional
+	public TenantRoleChange replaceTenantUserRolesByTenantUser(UUID tenantPublicId, UUID userPublicId, Collection<UUID> roleIds,
+			BiConsumer<List<Role>, List<Role>> precondition) {
+		TenantUserRef ref = assignments.tenantUserRef(tenantPublicId, userPublicId).orElseThrow(RoleUserNotFoundException::new);
+		return changeTenantRoles(ref, userPublicId, roleIds, precondition, (action, role) -> {
+		});
+	}
+
+	/**
+	 * The one implementation of a tenant role replacement. Everything is validated first (unknown role 404, wrong scope or
+	 * another tenant's role 422), then the user's row is locked (nobody can grant, activate or unblock it meanwhile), then the
+	 * last-OWNER rule is applied when the OWNER role is among the removed ones.
+	 */
+	private TenantRoleChange changeTenantRoles(TenantUserRef ref, UUID userPublicId, Collection<UUID> roleIds,
+			BiConsumer<List<Role>, List<Role>> precondition, BiConsumer<AdminAction, Role> audited) {
 		Map<UUID, Role> wanted = tenantRoles(ref.tenantId(), roleIds);
+		tenantUsers.findByPublicIdForUpdate(userPublicId).orElseThrow(RoleUserNotFoundException::new);
 		Map<UUID, Role> current = byPublicId(assignments.rolesOfTenantUser(ref.userId()));
 		List<Role> removed = minus(current, wanted);
 		List<Role> added = minus(wanted, current);
+		precondition.accept(added, removed);
+		if (removed.stream().anyMatch(r -> r.publicId().equals(SystemRoles.TENANT_OWNER))) {
+			lastOwner.protect(ref.userId(), ref.tenantId());
+		}
+		List<Role> reallyAdded = new ArrayList<>();
+		List<Role> reallyRemoved = new ArrayList<>();
 		for (Role role : added) {
 			if (assignments.assignTenantUser(ref.userId(), role.id())) {
-				audit.record(actor, AdminAction.ROLE_ASSIGN, AuditTargetType.TENANT_USER, userPublicId, role.publicId(),
-						AuditResult.OK);
+				audited.accept(AdminAction.ROLE_ASSIGN, role);
+				reallyAdded.add(role);
 			}
 		}
 		for (Role role : removed) {
 			if (assignments.unassignTenantUser(ref.userId(), role.id())) {
-				audit.record(actor, AdminAction.ROLE_UNASSIGN, AuditTargetType.TENANT_USER, userPublicId, role.publicId(),
-						AuditResult.OK);
+				audited.accept(AdminAction.ROLE_UNASSIGN, role);
+				reallyRemoved.add(role);
 			}
 		}
-		return assignments.rolesOfTenantUser(ref.userId());
+		return new TenantRoleChange(assignments.rolesOfTenantUser(ref.userId()), reallyAdded, reallyRemoved);
 	}
 
 	// ---------------------------------------------------------------------------------------------- user creation

@@ -30,7 +30,8 @@ public class AdminAuditQueries {
 	}
 
 	/** The filters of the list; every one is optional and they combine with AND. */
-	public record Filter(AdminAction action, UUID platformUserPublicId, Instant occurredFrom, Instant occurredTo) {
+	public record Filter(AdminAction action, UUID platformUserPublicId, Instant occurredFrom, Instant occurredTo,
+			AuditResult resultCode) {
 	}
 
 	private static final String SELECT = "select a.action, a.targetType, a.targetPublicId, a.result, a.occurredAt, "
@@ -47,6 +48,10 @@ public class AdminAuditQueries {
 		if (filter.action() != null) {
 			conditions.add("a.action = :action");
 			params.put("action", filter.action());
+		}
+		if (filter.resultCode() != null) {
+			conditions.add("a.result = :resultCode");
+			params.put("resultCode", filter.resultCode());
 		}
 		if (filter.platformUserPublicId() != null) {
 			conditions.add("u.publicId = :userPublicId");

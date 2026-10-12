@@ -103,6 +103,13 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 				com.kodicia.billing.login.InvalidCredentialsException.DETAIL);
 	}
 
+	/** Every refresh failure is this one fixed response: the cause is never reported. */
+	@ExceptionHandler(com.kodicia.billing.login.InvalidRefreshTokenException.class)
+	ProblemDetail handleInvalidRefreshToken(com.kodicia.billing.login.InvalidRefreshTokenException ex) {
+		return ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED,
+				com.kodicia.billing.login.InvalidRefreshTokenException.DETAIL);
+	}
+
 	@ExceptionHandler(com.kodicia.billing.platform.domain.PlatformUserNotFoundException.class)
 	ProblemDetail handlePlatformUserNotFound(com.kodicia.billing.platform.domain.PlatformUserNotFoundException ex) {
 		return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, ex.getMessage());
@@ -131,8 +138,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 				|| ex instanceof com.kodicia.billing.roles.domain.RoleAssignmentNotAllowedException) {
 			status = HttpStatus.UNPROCESSABLE_ENTITY;
 		}
+		else if (ex instanceof com.kodicia.billing.roles.domain.OwnerProtectedException) {
+			status = HttpStatus.FORBIDDEN; // a tenant portal caller that is not an OWNER touching an OWNER
+		}
 		else {
-			status = HttpStatus.CONFLICT; // name taken, role in use, system role, last active SUPER_ADMIN
+			status = HttpStatus.CONFLICT; // name taken, role in use, system role, last active SUPER_ADMIN or tenant OWNER
 		}
 		return ProblemDetail.forStatusAndDetail(status, ex.getMessage());
 	}

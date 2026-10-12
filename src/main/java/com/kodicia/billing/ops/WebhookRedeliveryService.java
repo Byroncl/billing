@@ -134,8 +134,11 @@ public class WebhookRedeliveryService {
 			return refused(t, AuditResult.TRANSACTION_NOT_FINAL);
 		}
 		OutboxJob job = jobs.findByTypeAndAggregateId(WebhookJobHandler.TYPE, t.getId()).orElse(null);
-		if (job == null || job.getStatus() == OutboxStatus.SKIPPED) {
-			return refused(t, AuditResult.STATE_NOT_ALLOWED);
+		if (job == null) {
+			return refused(t, AuditResult.NO_WEBHOOK_JOB);
+		}
+		if (job.getStatus() == OutboxStatus.SKIPPED) {
+			return refused(t, AuditResult.JOB_SKIPPED);
 		}
 		if (job.getStatus() == OutboxStatus.PENDING || job.getStatus() == OutboxStatus.PROCESSING) {
 			return refused(t, AuditResult.JOB_IN_FLIGHT);

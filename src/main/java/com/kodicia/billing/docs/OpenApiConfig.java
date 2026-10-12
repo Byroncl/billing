@@ -86,8 +86,8 @@ class OpenApiConfig {
 						+ "next call with the same token. An endpoint that declares neither is denied by default.\n\n"
 						+ "**System roles** (assigned by Kodicia staff, or by `roleIds` when a user is created; a new user gets `VIEWER`): "
 						+ "`OWNER` (every tenant permission), `ADMIN` (everything except `roles:write`), `FINANCE` (transactions, reports "
-						+ "and refunds) and `VIEWER` (every `:read`). In this first version of the portal all four can read the "
-						+ "transactions and the summary report.",
+						+ "and refunds) and `VIEWER` (every `:read`). All four can read the transactions, their refunds and the summary "
+						+ "report; requesting a refund (`refunds:write`) is for `OWNER`, `ADMIN` and `FINANCE`.",
 				new String[] { TenantAuthenticationFilter.PREFIX + "/**" },
 				schemes(BEARER_AUTH,
 						new SecurityScheme().type(SecurityScheme.Type.HTTP).scheme("bearer").bearerFormat("JWT")
@@ -152,7 +152,7 @@ class OpenApiConfig {
 						+ "sends one more signed event, with the same signature scheme and headers (including a `Kodicia-Event-Id` that stays the "
 						+ "same on every attempt): `refund.completed` or `refund.failed`, whose `data` holds only `refundId`, `transactionId`, "
 						+ "`amount`, `currency`, `status` and `failureCode` (null unless the refund failed). Refund webhooks are not listed in the "
-						+ "webhook delivery views and cannot be redelivered.\n\n"
+						+ "merchant webhook delivery views and cannot be redelivered by a merchant (platform staff can).\n\n"
 						+ "**Refunds:** `POST /api/v1/merchant/transactions/{publicId}/refunds` (scope `refunds:write`) asks the gateway to "
 						+ "give money back for an `APPROVED` transaction; the refund is `REQUESTED`, then `COMPLETED` or `FAILED`. The "
 						+ "transaction keeps its status and shows `refundedAmount` and `refundableAmount`. What a gateway allows is part of its "

@@ -380,10 +380,11 @@ public class AdminRefundApiTest extends RefundTestSupport {
 
 		List<Map<String, Object>> rows = jdbc.queryForList("select * from admin_audit_log order by id");
 		assertThat(rows).hasSize(2);
+		assertThat(rows).extracting(r -> r.get("result_code")).containsExactly("TRANSACTION_NOT_APPROVED",
+				"AMOUNT_EXCEEDS_REFUNDABLE");
 		for (Map<String, Object> row : rows) {
 			assertThat(row.get("action")).isEqualTo("REFUND_REQUEST");
 			assertThat(row.get("target_type")).isEqualTo("TRANSACTION");
-			assertThat(row.get("result_code")).isEqualTo("STATE_NOT_ALLOWED");
 			assertThat(row.get("related_public_id")).isNull();
 		}
 		assertThat(rows.get(0).get("target_public_id")).isEqualTo(declined.getPublicId());

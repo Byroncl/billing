@@ -39,6 +39,16 @@ public class UserService {
 				.orElseThrow(() -> new UserNotFoundException(publicId));
 	}
 
+	/**
+	 * The same, with the user's row locked until the transaction ends (the caller must be in one): used by the operations that
+	 * can reduce the tenant's active OWNERs, see {@code LastTenantOwnerGuard}.
+	 */
+	public User findForUpdateOrThrow(UUID tenantPublicId, UUID publicId) {
+		Long tenantId = resolveTenantId(tenantPublicId);
+		return repository.findByPublicIdAndTenantIdForUpdate(publicId, tenantId)
+				.orElseThrow(() -> new UserNotFoundException(publicId));
+	}
+
 	public Page<User> search(UUID tenantPublicId, UserFilter filter, Pageable pageable) {
 		Long tenantId = resolveTenantId(tenantPublicId);
 		return repository.findAll(UserSpecifications.from(tenantId, filter), pageable);

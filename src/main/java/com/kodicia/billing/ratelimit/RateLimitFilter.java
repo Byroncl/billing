@@ -45,7 +45,7 @@ public class RateLimitFilter extends AbstractRateLimitFilter {
 	/** Longest API key or checkout token the authentication filters accept; anything else is invalid for certain. */
 	public static final int MAX_SUBJECT_LENGTH = 256;
 
-	public RateLimitFilter(RateLimiterRegistry registry, RateLimitProperties properties, SubjectHasher hasher,
+	public RateLimitFilter(RateLimiter registry, RateLimitProperties properties, SubjectHasher hasher,
 			FailOpenReporter failOpen) {
 		super(registry, properties, hasher, failOpen);
 	}

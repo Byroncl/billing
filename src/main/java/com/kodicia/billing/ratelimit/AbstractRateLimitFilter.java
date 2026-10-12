@@ -12,12 +12,12 @@ import org.springframework.web.filter.OncePerRequestFilter;
 /** What the two limiter filters share: the collaborators, the client address and the 429 answer. */
 abstract class AbstractRateLimitFilter extends OncePerRequestFilter {
 
-	protected final RateLimiterRegistry registry;
+	protected final RateLimiter registry;
 	protected final RateLimitProperties properties;
 	protected final SubjectHasher hasher;
 	protected final FailOpenReporter failOpen;
 
-	AbstractRateLimitFilter(RateLimiterRegistry registry, RateLimitProperties properties, SubjectHasher hasher,
+	AbstractRateLimitFilter(RateLimiter registry, RateLimitProperties properties, SubjectHasher hasher,
 			FailOpenReporter failOpen) {
 		this.registry = registry;
 		this.properties = properties;

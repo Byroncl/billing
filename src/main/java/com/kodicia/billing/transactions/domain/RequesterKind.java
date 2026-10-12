@@ -1,6 +1,6 @@
 package com.kodicia.billing.transactions.domain;
 
-/** Who asked for a refund: a tenant's API key, or a member of the platform staff (the staff path comes with the roles work). */
+/** Who asked for a refund: a tenant's API key, a member of the platform staff, or a user of the tenant portal. */
 public enum RequesterKind {
-	API_KEY, PLATFORM_USER
+	API_KEY, PLATFORM_USER, TENANT_USER
 }
